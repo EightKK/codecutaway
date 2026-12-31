@@ -21,8 +21,8 @@ const ACT =
 const HOOK = /^(beforeEach|beforeAll|before)$/;
 const RUN = /^(test|it|setup|specify)$/;
 const SUITE = /^(describe|suite|context)$/;
-export function frontTests({ files, main, nodes, hit, pages, wantTest }) {
-  const cx = { files, main, nodes, hit, pages, wantTest };
+export function frontTests({ files, main, nodes, hit, pages, aliasPaths, wantTest }) {
+  const cx = { files, main, nodes, hit, pages, aliasPaths, wantTest };
   indexTargets(cx);
   defineImports(cx);
   defineEvaluator(cx);
@@ -32,7 +32,7 @@ export function frontTests({ files, main, nodes, hit, pages, wantTest }) {
 
 /** テストの対象になる関数と部品を登録する。 */
 function indexTargets(cx) {
-  const { files, main, nodes } = cx;
+  const { files, main, nodes, aliasPaths } = cx;
 
   const sf = new Map();
   const S = (p) => {
@@ -66,6 +66,12 @@ function indexTargets(cx) {
   const resolve = (s, from) => {
     if (s.startsWith('.')) {
       return probe(norm(dirOf(from) + '/' + s));
+    }
+    for (const p of aliasPaths(s, from)) {
+      const r = probe(p);
+      if (r) {
+        return r;
+      }
     }
     const m = /^(~~|@@|~|@)\/(.*)$/.exec(s);
     if (!m) {

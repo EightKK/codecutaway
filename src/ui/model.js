@@ -1,5 +1,7 @@
 // 表示中の解析結果と、画面の状態。
-import { FLOW } from './kinds.js';
+
+/** 処理の流れとしてたどる、接続の種類。 */
+export const FLOW = new Set(['call', 'ref', 'http', 'has', 'child', 'db', 'view', 'aop', 'pub']);
 
 // ---------- 状態 ----------
 export let G = null; // 解析結果

@@ -7,10 +7,20 @@ import { finishFront, linkCallbacks, linkNavigation } from './finish.js';
 import { defineInputs, defineOrigins, definePaths, defineRequestFields } from './inputs.js';
 import { defineCalls, defineHttp, defineRequestHelpers, expandRequests, linkCalls } from './requests.js';
 import { findSeg, genVue, lineAt } from './sfc.js';
+import { tsPaths } from './tsconfig.js';
 import { defineEvaluator, defineReturns, defineSymbols, indexFunctions } from './symbols.js';
 
-export function analyzeFront({ files, prisma = [], defineTables, libText, i18n, conf = {}, onProgress = () => {} }) {
-  const cx = { files, prisma, defineTables, libText, i18n, conf, onProgress };
+export function analyzeFront({
+  files,
+  configs = [],
+  prisma = [],
+  defineTables,
+  libText,
+  i18n,
+  conf = {},
+  onProgress = () => {},
+}) {
+  const cx = { files, configs, prisma, defineTables, libText, i18n, conf, onProgress };
   loadSources(cx);
   findProjects(cx);
   buildAutoImports(cx);
@@ -63,11 +73,12 @@ function loadSources(cx) {
 
 /** プロジェクトごとの設定（パスの別名、自動インポートの対象）を求める。 */
 function findProjects(cx) {
-  const { files, src, all } = cx;
+  const { files, configs, src, all } = cx;
 
   // プロジェクトの設定（パスの別名、自動インポート）
   const nuxt = [...all].filter((p) => /(^|\/)nuxt\.config\.(ts|js|mjs)$/.test(p)).map(dir);
-  const roots = []; // {base, map:[[別名, 実際の場所]]}
+  const roots = []; // {base, map:[[別名, 実際の場所]], guess：設定がない場合に使用する別名}
+  const paths = tsPaths(configs);
   for (const r of nuxt) {
     const a = [...all].some((p) => p.startsWith((r ? r + '/' : '') + 'app/')) ? norm(r + '/app') : r;
     roots.push({ base: r, app: a, map: [['~~/', r], ['@@/', r], ['~/', a], ['@/', a], ...nuxtAlias(r)] });
@@ -86,7 +97,11 @@ function findProjects(cx) {
       roots.push({
         base: r,
         app: norm(r + '/src'),
-        map: [...aliases(f, r), ['@/', norm(r + '/src')], ['~/', norm(r + '/src')]],
+        map: aliases(f, r),
+        guess: [
+          ['@/', norm(r + '/src')],
+          ['~/', norm(r + '/src')],
+        ],
       });
     }
   }
@@ -94,7 +109,8 @@ function findProjects(cx) {
     roots.push({
       base: '',
       app: 'src',
-      map: [
+      map: [],
+      guess: [
         ['@/', 'src'],
         ['~/', 'src'],
       ],
@@ -120,12 +136,13 @@ function findProjects(cx) {
     if (spec.startsWith('.')) {
       return probe(norm(dir(from) + '/' + spec));
     }
-    for (const [a, to] of rootOf(from).map) {
-      if (`${spec}/` === a || spec.startsWith(a)) {
-        const r = probe(norm(to + '/' + spec.slice(a.length)));
-        if (r) {
-          return r;
-        }
+    const { map, guess = [] } = rootOf(from);
+    const to = (l) =>
+      l.filter(([a]) => `${spec}/` === a || spec.startsWith(a)).map(([a, d]) => norm(d + '/' + spec.slice(a.length)));
+    for (const p of [...to(map), ...paths(spec, from), ...to(guess)]) {
+      const r = probe(p);
+      if (r) {
+        return r;
       }
     }
     return null;

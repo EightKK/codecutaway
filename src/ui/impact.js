@@ -1,6 +1,7 @@
 // 影響調査。変更する要素を複数指定し、影響を受ける画面・操作・API を一覧にする。
 import { crud, detail } from './detail.js';
 import { h, num } from './dom.js';
+import { patchDialog, patchOut, patchTable, skipText } from './patch-dialog.js';
 import { badge, both, jp, kd, sub, title } from './kinds.js';
 import { layout } from './layout.js';
 import { G, S, closure, members } from './model.js';
@@ -274,6 +275,20 @@ function impTargets(ix) {
     h(
       'div',
       { cls: 'acts' },
+      h(
+        'button',
+        {
+          cls: 'btn',
+          onclick: () =>
+            patchDialog((r) => {
+              G.patch = { ...r, added: addTargets(r.targets) };
+              q.v = r.targets.length ? 'page' : 'patch';
+              q.f = '';
+              re();
+            }),
+        },
+        'Git・SVN・CVS の差分から追加',
+      ),
       cur && !ts.some((t) => t.id === cur.id)
         ? h(
             'button',
@@ -308,6 +323,7 @@ function impTargets(ix) {
               cls: 'btn',
               onclick: () => {
                 targets().length = 0;
+                G.patch = null;
                 set();
               },
             },
@@ -315,6 +331,7 @@ function impTargets(ix) {
           )
         : null,
     ),
+    ...(G.patch ? [patchNote({ q, re })] : []),
     h(
       'div',
       { cls: 'list' },
@@ -366,6 +383,44 @@ function impTargets(ix) {
   Object.assign(ix, { q, re, ts, cen, nm });
 }
 
+/** 差分を対応付けた結果の概要。 */
+function patchNote({ q, re }) {
+  const { files, targets: ids, added, rows, checked } = G.patch;
+  return h(
+    'div',
+    { cls: 'ptn sub', role: 'status' },
+    h(
+      'div',
+      null,
+      `差分（ファイル ${num(files)} 件）から、対象を ${num(added)} 件追加しました。`,
+      ids.length > added ? `${num(ids.length - added)} 件は追加済みです。` : '',
+    ),
+    rows.length
+      ? h(
+          'button',
+          {
+            cls: 'lnk',
+            onclick: () => {
+              q.v = 'patch';
+              re();
+            },
+          },
+          `確認が必要な変更が ${num(rows.length)} 件あります。`,
+        )
+      : null,
+    h('div', null, skipText(G.patch)),
+    checked ? null : h('div', null, '解析結果にソースコードがないため、差分とソースが一致することを確認していません。'),
+  );
+}
+
+/** 参照しているクラス・ファイルを、調査の対象に追加する処理。 */
+const addUsers =
+  ({ re }) =>
+  (ids) => {
+    addTargets(ids);
+    re();
+  };
+
 /** 影響を受ける要素・実行するテスト・確認する項目の行を準備する。 */
 function impRows(ix) {
   const { q, ts, cen } = ix;
@@ -381,7 +436,17 @@ function impRows(ix) {
           null,
           '変更するテーブル・カラム・メソッド・API・画面の部品などを左で追加すると、影響を受ける画面・操作・API をまとめて表示します。',
         ),
-        h('p', null, '差分比較を行った後は、変更した要素をまとめて追加できます。'),
+        h(
+          'p',
+          null,
+          '「Git・SVN・CVS の差分から追加」を選択すると、git diff などの出力から、変更した要素をまとめて追加できます。差分比較を行った後は、差分比較で見つかった要素も追加できます。',
+        ),
+        G.patch?.rows.length
+          ? [
+              h('h2', null, `確認が必要な変更（${num(G.patch.rows.length)}）`),
+              h('div', { cls: 'cw uw iw' }, patchTable(G.patch.rows, addUsers(ix))),
+            ]
+          : null,
       ),
     );
     return true;
@@ -452,7 +517,19 @@ function impRows(ix) {
       n: null,
     },
     test: { t: '実行するテスト', rows: () => testRows().filter((r) => okF(r.t.n, r.t.d, r.t.f, r.t.fw)), n: null },
+    ...(G.patch?.rows.length
+      ? {
+          patch: {
+            t: '確認が必要な変更',
+            rows: () => G.patch.rows.filter((r) => okF(r.f, r.t, r.m, ...(r.users || []).map((u) => u.id))),
+            n: G.patch.rows.length,
+          },
+        }
+      : {}),
   };
+  if (!V[q.v]) {
+    q.v = 'page';
+  }
   Object.assign(ix, { R, testAll, testRows, V });
   return false;
 }
@@ -612,6 +689,8 @@ function impDraw(ix) {
           ),
         ),
       );
+    } else if (q.v === 'patch') {
+      wrap.replaceChildren(patchTable(L, addUsers(ix)));
     } else if (q.v === 'data') {
       wrap.replaceChildren(
         h(
@@ -700,6 +779,9 @@ function impOutput(ix) {
   /** 出力する表。[見出し, 行] */
   const out = (k) => {
     const l = V[k].rows();
+    if (k === 'patch') {
+      return patchOut(l);
+    }
     return k === 'page'
       ? [
           ['画面', 'URL', '操作', 'API', ...ts.map((t, i) => tn(i))],
@@ -779,7 +861,7 @@ function impOutput(ix) {
         }),
       ),
     ];
-    for (const k of ['page', 'api', 'job', ...(q.v === 'test' ? ['test'] : [])]) {
+    for (const k of ['page', 'api', 'job', ...(q.v === 'test' ? ['test'] : []), ...(V.patch ? ['patch'] : [])]) {
       const [H, B] = out(k);
       if (B.length) {
         o.push('', `## ${V[k].t}`, '', T(H, B));
@@ -885,7 +967,7 @@ function impTools(ix) {
       { cls: 'bar' },
       h(
         'span',
-        { cls: 'sw', role: 'group', 'aria-label': '表示の内容' },
+        { cls: 'sw imv', role: 'group', 'aria-label': '表示の内容' },
         Object.entries(V)
           .filter(([k]) => (k !== 'data' || ts.some((t) => !isT(G.N.get(t.id)))) && (k !== 'test' || G.r.tests))
           .map(([k, v]) =>
