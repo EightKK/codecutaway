@@ -44,7 +44,8 @@ TypeScript のコンパイラー API を使用する。Vue の単一ファイル
 画面を実行せずに、テンプレートを展開した要素の木を作成し、別の文書（`iframe`）に描画する。
 
 - Vue（`src/front/screen/`）：テンプレートの式を部分的に評価し、部品・スロット・条件・繰り返しを展開する。実行時に決まる値は、取得元（API の応答の項目、URL など）を持つ値として残す。
-- JSP・Thymeleaf・HTML（`src/front/web-screen.js`）：タグの一覧を、Vue と同じ形式の木に変換する。
+- JSP・JSF・Thymeleaf・HTML（`src/front/web-screen.js`）：タグの一覧を、Vue と同じ形式の木に変換する。共通のレイアウトとタグファイルは `web-layout.js`、スクリプトレットは `web-scriptlet.js`、表・タブ・フレームなどに展開するタグは `web-composite.js` で処理する。
+- GWT・SmartGWT（`src/java/gwt-*.js`）：コンストラクターと初期表示の処理から、部品の操作（生成、`add`、`setText` など）を実行順にたどる（`gwt-run.js`）。続いて、応答の受信後とボタンなどの操作後の処理をたどり、条件によって変わる表示とする。部品ごとの操作の意味は `gwt-widgets.js` に定義し、`gwt-tree.js` で同じ形式の木に変換する。モジュールを読み込む HTML がある場合は、その中に配置する（`src/link/screens.js`）。
 - 表示（`src/ui/screen-*.js`）：ソースの文字列は HTML として解釈せず、要素を1つずつ作成する。スクリプトと外部の参照は含めない。Vuetify などのライブラリーの部品は、`screen-lib.js` と `screen.css` の標準的な部品で代用する。
 - 入力欄は、位置（ファイルと行）で「更新内容」の取得元と対応付ける。応答の項目の取得元は、`src/value/response.js` で API の戻り値をたどって求める。サーバーから画面に渡す値（JSP など）は、画面を表示する API が参照するテーブルのカラムのうち、名前が一致するものを推定として表示する。
 

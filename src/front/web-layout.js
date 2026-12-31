@@ -1,6 +1,7 @@
 // JSP・Thymeleaf・JSF の画面の、共通のレイアウト・読み込むファイル・タグファイルの展開。画面の再現に使用する。
 import { pathIn } from './web-path.js';
 import { bodyOf, childrenOf, clean, head, pack, under } from './web-screen.js';
+import { tagField, tagLabel, tagPage } from './web-tags.js';
 
 const MAX_DEPTH = 8;
 const attr = (a, ...names) => names.map((n) => a[n]).find((v) => v !== undefined);
@@ -258,9 +259,7 @@ function litsOf(st, a, env) {
 
 /** タグファイル（WEB-INF/tags の .tag）を展開する。 */
 export function tagFile(st, x, n, env) {
-  const [prefix, name] = (x.n || '').split(':');
-  const dir = name && env.q.h.tags?.dirs.get(prefix);
-  const q = dir && (pageAt(st.cx, `${dir}/${name}.tag`) || pageAt(st.cx, `${dir}/${name}.tagx`));
+  const q = tagPage(st.cx, env.q, x.n);
   if (!q) {
     return null;
   }
@@ -272,23 +271,14 @@ export function tagFile(st, x, n, env) {
   }
   const ins = parts(st, x, env, /^jsp:attribute$/);
   ins.set('#body', () => st.nodes(st, under(env, x), env));
-  // 入力欄の項目名は、タグの属性で指定した文字列を使用する
-  const lb = ['label', 'title', 'caption', 'labelText', 'text', 'name', 'path', 'property', 'id']
-    .map((k) => lits.get(k))
-    .find((v) => typeof v === 'string' && v);
-  const at = env.q;
+  // 入力欄の位置は、画面でタグを使用している箇所とする
+  const use = env.use || { f: env.q.f.path, l: x.l };
+  const lb = tagLabel((k) => lits.get(k));
   const field = (y) => {
     const z = q.fields.find((w) => w.x === y);
-    return (
-      z && {
-        ...z,
-        lb: !z.lb || /[{}]/.test(z.lb) || q.h.tags.attrs.includes(z.lb) ? lb || '' : z.lb,
-        f: at.f.path,
-        l: x.l,
-      }
-    );
+    return z && { ...tagField(q, z, lb), ...use };
   };
-  return contents(st, q, env, { vars, lits, ins, field, parts: null });
+  return contents(st, q, env, { vars, lits, ins, field, use, parts: null });
 }
 
 // ---------- 別のファイルの読み込み

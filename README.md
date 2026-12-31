@@ -92,7 +92,7 @@ Web アプリのソースコードを解析し、画面のボタンから API・
 | 区分         | 言語                     | ライブラリー・フレームワーク                                                                                      |
 | ------------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | 画面         | JavaScript・TypeScript   | Vue 3（Composition API・Options API）、Vuex、Pinia、Nuxt、jQuery、HTML                                            |
-|              | Java                     | JSP、Thymeleaf、GWT（UiBinder）、SmartGWT                                                                         |
+|              | Java                     | JSP（タグファイル、Tiles、SiteMesh）、JSF、Thymeleaf、GWT（UiBinder）、SmartGWT                                   |
 |              | Python                   | Flet、Streamlit、Jinja2、Django のテンプレート                                                                    |
 | サーバー     | Java                     | Spring（MVC、WebFlux、Batch、AOP、GraphQL、メッセージ）、Servlet、Struts 1・2、JAX-RS、GWT-RPC                    |
 |              | Python                   | FastAPI、Flask、Django、AWS Lambda（SAM・Serverless Framework の定義）                                            |
@@ -107,6 +107,8 @@ Web アプリのソースコードを解析し、画面のボタンから API・
 
 - ソースコードから静的に解析します。実行時に決まる呼び出し先・テーブル名・値は、特定できない場合があります。特定できない箇所は「要確認」に、推定した関係は破線で表示します。
 - 「画面イメージ」は、ソースから静的に再現した画面です。Sass・Less・Tailwind CSS のように変換が必要なスタイルは反映しません。UI ライブラリーの部品は標準的な部品で代用するため、実際の画面と異なる場合があります。
+- GWT・SmartGWT の画面イメージには、クラスファイル（`.class`、`.jar`、`.war`）が必要です。画面に独自に描画する部品（Canvas など）の内容は表示しません。
+- 独自のタグライブラリーは、クラスで作成したタグの出力を求めず、名前と属性から部品の種類を推定します。JSF の値は、サーバー側の処理と対応付けていません。FreeMarker の画面（`.ftl`）は、条件と繰り返しを反映しません。
 - React・Angular・Svelte の画面と、C#・Go・PHP・Ruby のソースには対応していません。Kotlin は、クラスファイルから呼び出しとテーブルの操作だけを解析します。
 - 画面の `@/` などのパスの別名は、Vite・Vue CLI・Nuxt の設定ファイルがあるフォルダを基準に解決します。設定ファイルの `alias` と、`tsconfig.json`・`jsconfig.json` の `paths`・`baseUrl` で定義した別名も使用します。`extends` で指定したパッケージの設定は使用しません。
 - SQL Server は、テーブルとインデックスの定義、論理名、基本的なビューを解析します。プロシージャ、トリガー、T-SQL に固有の構文（`CROSS APPLY` など）を使用したビュー、アプリケーションの SQL で使用する T-SQL の構文には対応していません。

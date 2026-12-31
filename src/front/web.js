@@ -1,6 +1,6 @@
 // HTML・JSP・Thymeleaf・jQuery などの画面の解析。
 import { base, isClassic, isLib, scanHtml } from './html.js';
-import { guessField, jsfField } from './web-tags.js';
+import { guessField, jsfField, tagFields } from './web-tags.js';
 import { defineEvaluator, indexFunctions } from './web-eval.js';
 import { defineFormLookup, defineRequestFields } from './web-forms.js';
 import { defineEvents, finishWeb, linkEvents, linkMarkup, linkRequests } from './web-link.js';
@@ -456,7 +456,8 @@ function linkScripts(cx) {
     };
     for (const q of P.values()) {
       for (const f of q.forms) {
-        f.fs = [...f.fs, ...incl(q.f.path, f.x.l, f.x.e)];
+        const tags = q.els.filter((x) => x.i > f.x.i && x.i < f.x.end && x.n?.includes(':'));
+        f.fs = [...f.fs, ...incl(q.f.path, f.x.l, f.x.e), ...tags.flatMap((x) => tagFields(cx, q, x))];
       }
     }
   }

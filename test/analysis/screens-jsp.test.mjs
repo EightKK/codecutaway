@@ -172,6 +172,54 @@ describe('JSP の画面', () => {
   });
 });
 
+describe('JSP の送信する項目', () => {
+  it('読み込むファイルとタグファイルの入力欄も、フォームの送信する項目に含める', async () => {
+    const r = await analyzeFiles([
+      {
+        path: 'src/main/resources/struts.xml',
+        text: '<struts><package name="d" namespace="/"><action name="save" class="a.Save"/></package></struts>',
+      },
+      {
+        path: `${WEB}/lot.jsp`,
+        text: `<%--
+  コメント
+  （複数行）
+--%>
+<%@ taglib prefix="t" tagdir="/WEB-INF/tags" %>
+<html><body><form action="/save.action" method="post">
+<%@ include file="lotFields.jspf" %>
+<t:row label="理由" path="reason"/>
+</form></body></html>`,
+      },
+      { path: `${WEB}/lotFields.jspf`, text: '<p>ロット番号 <input name="lotNo"></p>' },
+      {
+        path: `${WEB}/WEB-INF/tags/row.tag`,
+        text: `<%@ taglib prefix="t" tagdir="/WEB-INF/tags" %><%@ attribute name="label" %><%@ attribute name="path" %>
+<p>\${label}<t:box name="\${path}" label="\${label}"/></p>`,
+      },
+      {
+        path: `${WEB}/WEB-INF/tags/box.tag`,
+        text: `<%@ attribute name="label" %><%@ attribute name="name" %>
+<input name="\${name}" title="\${label}">`,
+      },
+    ]);
+    const sent = r.edges.find((e) => e.k === 'http' && e.rq);
+    const at = (x) => [x.t, `${x.f}:${x.l}`];
+    assert.deepEqual(
+      sent.rq.map(([, name, [x]]) => [name, ...at(x)]),
+      [
+        ['lotNo', 'ロット番号', `${WEB}/lotFields.jspf:1`],
+        ['reason', '理由', `${WEB}/lot.jsp:8`],
+      ],
+    );
+    // 画面の入力欄と、送信する項目の位置が一致する
+    assert.deepEqual(
+      elements(screen(r, 'lot.jsp')).flatMap((n) => (n.i ? [[n.i.t, n.i.m[0]]] : [])),
+      sent.rq.map(([, , [x]]) => at(x)),
+    );
+  });
+});
+
 describe('JSF の画面', () => {
   it('テンプレートと部品を展開する', async () => {
     const r = await analyze({

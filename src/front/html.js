@@ -80,8 +80,8 @@ export function scanHtml(src, ctx = {}) {
   }
   s = s
     .replace(/<%--[\s\S]*?--%>|<!--(?!\[if)[\s\S]*?-->/g, keepNl)
-    .replace(/<%@\s*include\s+file\s*=\s*(["'])(.*?)\1[^%]*%>/g, (z, q, f, i) => {
-      inc.push({ p: f, l: lineAt(src, i) });
+    .replace(/<%@\s*include\s+file\s*=\s*(["'])(.*?)\1[^%]*%>/g, (z, q, f, i, all) => {
+      inc.push({ p: f, l: lineAt(all, i) });
       // 読み込む位置を残すための目印
       return `\u0002${inc.length - 1}\u0003${keepNl(z)}`;
     })
@@ -95,13 +95,14 @@ export function scanHtml(src, ctx = {}) {
             : ''
           : `{${e.replace(/["'<>{}\n]/g, '')}}`) + keepNl(z),
     )
-    .replace(/<%([\s\S]*?)%>/g, (z, c, i) => {
-      scr.push({ c, l: lineAt(src, i) });
+    .replace(/<%([\s\S]*?)%>/g, (z, c, i, all) => {
+      const l = lineAt(all, i);
+      scr.push({ c, l });
       const b = c[0] === '!' ? [] : blocks(c);
       if (!b.length) {
         return keepNl(z);
       }
-      blk.push({ b, l: lineAt(src, i) });
+      blk.push({ b, l });
       return `\u0004${blk.length - 1}\u0005${keepNl(z)}`;
     });
   // 属性値の中のタグ（値の出力）は、値の決まらない文字列にする

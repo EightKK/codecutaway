@@ -312,7 +312,7 @@ function startView(sx) {
                   'JavaScript・TypeScript',
                   'Vue（Composition API・Options API、Vuex・Pinia、Nuxt）、jQuery・Ajax、HTML',
                 ],
-                ['Java', 'JSP、Thymeleaf、GWT（UiBinder）、SmartGWT'],
+                ['Java', 'JSP（タグファイル、Tiles、SiteMesh）、JSF、Thymeleaf、GWT（UiBinder）、SmartGWT'],
                 ['Python', 'Flet、Streamlit、Jinja2・Django のテンプレート'],
               ],
             ],

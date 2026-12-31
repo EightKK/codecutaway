@@ -623,11 +623,9 @@ export class Tree {
         return w.length ? { ...e, w } : e;
       };
       if (has) {
-        rows
-          .at(-1)
-          .push({
-            ...td('sg-ftitle label', [...this.text(f), ...(f.p.text && !/[:：]$/.test(plain(f.p.text)) ? [' :'] : [])]),
-          });
+        rows.at(-1).push({
+          ...td('sg-ftitle label', [...this.text(f), ...(f.p.text && !/[:：]$/.test(plain(f.p.text)) ? [' :'] : [])]),
+        });
       } else if (!btn && !wide && !top && (kd === 'check' || kd === 'radio')) {
         rows.at(-1).push(td('', []));
         at++;

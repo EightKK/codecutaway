@@ -95,3 +95,38 @@ export function fixedList(v) {
     return p ? { v: un(p[1]), t: un(p[2]) } : { v: un(x), t: un(x) };
   });
 }
+
+// ---------- タグファイルの入力欄
+
+/** タグに対応する、タグファイル（WEB-INF/tags の .tag）の画面。 */
+export function tagPage(cx, q, n) {
+  const [prefix, name] = (n || '').split(':');
+  const dir = name && q.h.tags?.dirs.get(prefix);
+  const p = dir && ['.tag', '.tagx'].map((x) => cx.findPage(`${dir}/${name}${x}`, q.f.path)).find(Boolean);
+  return (p && cx.P.get(p)) || null;
+}
+/** タグの属性から求めた、入力欄の項目名。 */
+export const tagLabel = (get) =>
+  ['label', 'title', 'caption', 'labelText', 'text', 'name', 'path', 'property', 'id']
+    .map(get)
+    .find((v) => typeof v === 'string' && v && !/[{}]/.test(v)) || '';
+/** タグファイルの入力欄を、タグを使用している箇所の項目とする。tag は、タグファイルの画面。 */
+export const tagField = (tag, z, lb) =>
+  !z.lb || /[{}]/.test(z.lb) || tag.h.tags.attrs.includes(z.lb) ? { ...z, lb } : z;
+/** タグファイルを使用する箇所の、送信する項目。項目の名前は、タグの属性の値にする。 */
+export function tagFields(cx, q, x, d = 0) {
+  const tag = d < 4 ? tagPage(cx, q, x.n) : null;
+  if (!tag) {
+    return [];
+  }
+  const set = (v) => v?.replace(/\{\s*(\w+)\s*\}/g, (z, k) => x.a[k] ?? (tag.h.tags.attrs.includes(k) ? '' : z));
+  const lb = tagLabel((k) => x.a[k]);
+  const at = { f: q.f.path, l: x.l };
+  const own = tag.fields.map((z) => ({ ...tagField(tag, z, lb), n: set(z.n), v: set(z.v), ...at }));
+  const inner = tag.els.flatMap((y) =>
+    y.n?.includes(':')
+      ? tagFields(cx, tag, { ...y, a: Object.fromEntries(Object.entries(y.a).map(([k, v]) => [k, set(v)])) }, d + 1)
+      : [],
+  );
+  return [...own, ...inner.map((z) => ({ ...z, ...at }))];
+}
