@@ -2,6 +2,8 @@
 
 export const S = (o) => (o || '').split('/').pop().replace(/\$/g, '.');
 export const UN = { k: '?' };
+/** 式の評価の、入れ子の深さの上限。Web Worker のスタックの上限を超えないようにする。 */
+export const MAX_NEST = 300;
 /** 後から属性を設定される可能性のある値を返す式の種類。 */
 export const ALK = new Set(['m', 'p', 'x', 'el', 'nm', 'f', 'sel', 'alt']);
 export const jq = (o) => o.startsWith('org/jooq/') || /\/jooq\/tables\//.test(o);

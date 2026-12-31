@@ -44,8 +44,8 @@ TypeScript のコンパイラー API を使用する。Vue の単一ファイル
 画面を実行せずに、テンプレートを展開した要素の木を作成し、別の文書（`iframe`）に描画する。
 
 - Vue（`src/front/screen/`）：テンプレートの式を部分的に評価し、部品・スロット・条件・繰り返しを展開する。実行時に決まる値は、取得元（API の応答の項目、URL など）を持つ値として残す。
-- JSP・JSF・Thymeleaf・HTML（`src/front/web-screen.js`）：タグの一覧を、Vue と同じ形式の木に変換する。共通のレイアウトとタグファイルは `web-layout.js`、スクリプトレットは `web-scriptlet.js`、表・タブ・フレームなどに展開するタグは `web-composite.js` で処理する。
-- GWT・SmartGWT（`src/java/gwt-*.js`）：コンストラクターと初期表示の処理から、部品の操作（生成、`add`、`setText` など）を実行順にたどる（`gwt-run.js`）。続いて、応答の受信後とボタンなどの操作後の処理をたどり、条件によって変わる表示とする。部品ごとの操作の意味は `gwt-widgets.js` に定義し、`gwt-tree.js` で同じ形式の木に変換する。モジュールを読み込む HTML がある場合は、その中に配置する（`src/link/screens.js`）。
+- JSP・JSF・Thymeleaf・HTML（`src/front/web-screen.js`）：タグの一覧を、Vue と同じ形式の木に変換する。共通のレイアウトとタグファイルは `web-layout.js`、スクリプトレットは `web-scriptlet.js`、表・タブ・フレームなどに展開するタグは `web-composite.js` で処理する。タグの属性やスクリプトの中に書いたタグは、要素の木に変換する前に `web-nested.js` で値と条件の分岐に置き換える。FreeMarker は、`web-ftl.js` で同じ意味の JSP のタグに置き換えてから処理する。
+- GWT・SmartGWT（`src/java/gwt-*.js`）：コンストラクターと初期表示の処理から、部品の操作（生成、`add`、`setText` など）を実行順にたどる（`gwt-run.js`）。続いて、応答の受信後とボタンなどの操作後の処理をたどり、条件によって変わる表示とする。部品ごとの操作の意味は `gwt-widgets.js` に定義し、`gwt-tree.js` で同じ形式の木に変換する。モジュールを読み込む HTML がある場合は、その中に配置する（`src/link/screens.js`）。引数とフィールドの値を呼び出し元から求める処理の件数は、画面を組み立てる処理とは別に制限する。値を求められない引数とフィールドは記録し、ほかの画面でも使用する。
 - タブ（`src/front/screen/tabs.js`）：`v-tabs` の `v-model` や `@click="tab = 'x'"` で設定する変数を、値ごとに一時的に置き換えて、表示の条件を求め直す。値ごとに表示する分岐を記録し、タブを選択したときに反映する。
 - 移動先（`src/ui/screen-data.js` の `movesOf`）：リンクの URL を画面の経路と照合する。URL が実行時に決まるリンクは、接続（`nav`）の位置が一致する移動先をすべて候補とする。ボタンなどは、操作から呼び出す処理の移動先を求める。認証の期限が切れた場合のような、共通の処理からの移動は含めない。
 - 表示（`src/ui/screen-*.js`）：ソースの文字列は HTML として解釈せず、要素を1つずつ作成する。スクリプトと外部の参照は含めない。Vuetify などのライブラリーの部品は、`screen-lib.js` と `screen.css` の標準的な部品で代用する。
@@ -59,7 +59,7 @@ tree-sitter の構文木を順に解釈し、型ヒント・代入・戻り値�
 
 ### SQL
 
-PostgreSQL の構文解析器（libpg-query）で解析する。Oracle・Db2・MySQL の構文は、`src/sql/dialect.js`、SQL Server の DDL は `src/sql/mssql.js` で PostgreSQL の構文に変換してから解析する。
+PostgreSQL の構文解析器（libpg-query）で解析する。Oracle・Db2・MySQL の構文は、`src/sql/dialect.js`、SQL Server の構文は `src/sql/mssql.js` で PostgreSQL の構文に変換してから解析する。
 
 複数のスキーマに同じ名前のテーブルがある場合は、`src/sql/names.js` でテーブルの識別子を決める。SQL とモデルのスキーマの指定は、構文解析の直後に識別子へ置き換えるため、後の処理では識別子だけを使用する。カラムの識別子は `k:s1.lot.id` のように「.」を含むため、最後の「.」で分ける。
 

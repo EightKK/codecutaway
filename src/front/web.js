@@ -1,6 +1,6 @@
 // HTML・JSP・Thymeleaf・jQuery などの画面の解析。
 import { base, isClassic, isLib, scanHtml } from './html.js';
-import { guessField, jsfField, tagFields } from './web-tags.js';
+import { MESSAGE, bound, guessField, jsfField, tagFields } from './web-tags.js';
 import { defineEvaluator, indexFunctions } from './web-eval.js';
 import { defineFormLookup, defineRequestFields } from './web-forms.js';
 import { defineEvents, finishWeb, linkEvents, linkMarkup, linkRequests } from './web-link.js';
@@ -69,6 +69,10 @@ function collectPages(cx) {
     if (!u || /^(https?:|mailto:|javascript:)/.test(u)) {
       return null;
     }
+    const top = cx.roots?.size && /^\/[^/]+(?=\/)/.exec(u)?.[0];
+    if (top && cx.roots.has(top)) {
+      u = u.slice(top.length);
+    }
     if (!u.startsWith('/') && from) {
       const d = root(from).replace(/[^/]*$/, '');
       const q = [];
@@ -90,7 +94,9 @@ function collectPages(cx) {
       null
     );
   };
-  Object.assign(cx, { nodes, edges, http, navs, errors, idx, add, E, pages, js, T, root, findPage });
+  // コンテキストパスとみなす、URL の先頭の階層。API と対応付けるときに設定する
+  const roots = new Set();
+  Object.assign(cx, { nodes, edges, http, navs, errors, idx, add, E, pages, js, T, root, roots, findPage });
 }
 
 /** テンプレートの中の URL・フォーム・リンクの書き方を読み取る。 */
@@ -125,10 +131,11 @@ function readTemplates(cx) {
       .replace(/\s+/g, ' ')
       .trim();
   const P = new Map();
+  const decor = new Set((conf.decor || []).map((d) => cx.findPage(d.u)).filter(Boolean));
   for (const f of pages) {
     let h;
     try {
-      h = scanHtml(f.text, { s1url, s2url, bean });
+      h = scanHtml(f.text, { s1url, s2url, bean, decor: decor.has(f.path) });
     } catch (e) {
       errors.push({ f: f.path, m: String(e.message || e) });
       continue;
@@ -150,7 +157,7 @@ function readTemplates(cx) {
       return o.trim();
     };
     const msgOf = (y) =>
-      /^(bean:message|fmt:message|spring:message|s:text)$/.test(y.n)
+      MESSAGE.test(y.n)
         ? T(y.a.key || y.a.code || y.a.name) || y.a.text || y.a.key || y.a.code || y.a.name
         : /^(c:out|s:property|bean:write)$/.test(y.n)
           ? ''
@@ -265,7 +272,7 @@ function readTemplates(cx) {
           n,
         )
       ) {
-        nm = a.path || a.name || a.id;
+        nm = a.path || a.name || (/^sx?:/.test(n) && a.key) || a.id;
         ty = n.split(':')[1];
       } else if (guessField(n, a) || jsfField(n, a)) {
         ({ n: nm, ty } = guessField(n, a) || jsfField(n, a));
@@ -277,6 +284,13 @@ function readTemplates(cx) {
         nm = a.name;
       } else {
         continue;
+      }
+      if (/^_?\{status\.expression\}$/.test(nm || '')) {
+        let u = x.up;
+        while (u && !/^spring:bind$/i.test(u.n)) {
+          u = u.up;
+        }
+        nm = u ? (nm[0] === '_' ? '_' : '') + bound(u).join('.') : nm;
       }
       if (/^(submit|button|image|reset)$/.test(ty) || (!nm && !a.id)) {
         continue;
@@ -411,13 +425,16 @@ function linkScripts(cx) {
     for (const i of q.h.inc) {
       linkChild(q, i.p, i.l);
     }
+    for (const i of q.h.tags.macros) {
+      linkChild(q, i.p, i.l);
+    }
     for (const x of q.els) {
       if (x.n) {
         const a = x.a;
         if (/^jsp:include$/.test(x.n)) {
           linkChild(q, a.page, x.l);
-        } else if (/^(iframe|frame)$/i.test(x.n)) {
-          linkChild(q, a.src, x.l);
+        } else if (/^(iframe|frame|html:frame)$/i.test(x.n)) {
+          linkChild(q, a.src || a.href || a.page, x.l);
         } else if (/^s:include$|^c:import$/.test(x.n)) {
           linkChild(q, a.value || a.url, x.l);
         } else if (/^(ui:include|ui:composition|ui:decorate)$/.test(x.n)) {

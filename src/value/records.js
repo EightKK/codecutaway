@@ -1,6 +1,6 @@
 // レコード・エンティティ・jOOQ の文からの値の取得。
 import { NEXT } from '../common/next.js';
-import { PL, TERM, UN, alts, cv, jq, nPar } from './common.js';
+import { MAX_NEST, PL, TERM, UN, alts, cv, jq, nPar } from './common.js';
 
 /** レコード・エンティティ・jOOQ の文から値を求めるメソッド。 */
 export const recordMethods = {
@@ -97,7 +97,22 @@ export const recordMethods = {
     if (fr.memo.has(kk)) {
       return fr.memo.get(kk);
     }
+    if (this.nest > MAX_NEST || this.budget < 0) {
+      return [];
+    }
     fr.memo.set(kk, PL);
+    this.nest++;
+    try {
+      // 呼び出し先をたどるたびに一覧が大きくなるため、要素の件数も評価の量に含める
+      const l = this.ents3(x, fr, d, kk);
+      this.budget -= 1 + (l.length >> 2);
+      return l;
+    } finally {
+      this.nest--;
+    }
+  },
+
+  ents3(x, fr, d, kk) {
     const M = this.v.m[fr.m];
     const out = [];
     const mn = this.mn;

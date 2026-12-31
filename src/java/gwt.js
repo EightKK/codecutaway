@@ -658,14 +658,16 @@ function valueMap(x) {
 
 /** SmartGWT の DataSource を集める。 */
 function collectDataSources(cx) {
-  const { J, orm, node, hostNode, addVirtual, blank, C, http, navs, E, strs, put } = cx;
+  const { tables, mkTable, J, orm, node, hostNode, addVirtual, blank, C, http, navs, E, strs, put } = cx;
 
-  // HTTP
+  // HTTP。先頭の GWT.getModuleBaseURL() などと、親のフォルダーへの相対パスは除く
   const urls = (v) => {
     const k = J.solve(v || {})
       .k.filter((z) => z[0] === 'S')
       .map((z) => z.slice(2));
-    return [...new Set([...strs(v?.e), ...k])].map((u) => u.replace(/^\{[^}]*\}(?=[^/])/, '/'));
+    return [...new Set([...strs(v?.e), ...k])].map((u) =>
+      u.replace(/^\{[^}]*\}\/*(?=[^/])/, '/').replace(/^\/?(\.\.?\/)+/, '/'),
+    );
   };
   const rel = (u) => (u.startsWith('/') || /^https?:/.test(u) ? u : '/' + u);
   const dsOps = new Map();
@@ -753,6 +755,25 @@ function collectDataSources(cx) {
       ]) {
         if (!sql) {
           continue;
+        }
+        // DDL とエンティティの定義がない場合は、項目の定義からテーブルを作成する
+        if (/^sql/i.test(d.serverType) && !tables.has(T.toLowerCase())) {
+          mkTable({
+            name: T.toLowerCase(),
+            schema: d.schema || '',
+            comment: '',
+            file: f.path,
+            line: root.l,
+            end: root.e,
+            cols: flds
+              .filter((x) => !x.a.customSQL && !x.a.includeFrom)
+              .map((x) => ({
+                n: (x.a.nativeName || x.a.name).toLowerCase(),
+                ty: x.a.type || '',
+                c: x.a.title || '',
+                ...(x.a.primaryKey === 'true' ? { pk: 1 } : {}),
+              })),
+          });
         }
         const inf = blank();
         const b = [...walk(root)].find((x) => ln(x) === 'operationBinding' && x.a.operationType === k);

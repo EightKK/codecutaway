@@ -191,22 +191,33 @@ function sizes(v) {
   });
 }
 function frames({ st, x, a, env, el }) {
-  const l = under(env, x).filter((y) => /^frame(set)?$/i.test(y.n || ''));
+  const l = under(env, x).filter((y) => /^(html:)?frame(set)?$/i.test(y.n || ''));
   const size = sizes(a.cols || a.rows);
   const k = l.flatMap((y, i) =>
-    st.element(st, y, y.n.toLowerCase(), env).map((z) => ({ ...z, s: `flex: ${size[i] || '1 1 0'}; ${z.s || ''}` })),
+    st
+      .element(st, y, y.n.toLowerCase().replace(/^html:/, ''), env)
+      .map((z) => ({ ...z, s: `flex: ${size[i] || '1 1 0'}; ${z.s || ''}` })),
   );
   return [el('div', k, { c: 'cc-frames', s: `flex-direction: ${a.cols ? 'row' : 'column'}` })];
 }
 /** フレームの中の画面。画面のファイルを特定できない場合は、URL を表示する。 */
 function frame({ st, x, a, env, el }, n) {
-  const inc = a.src && st.cx.findPage(a.src, env.q.f.path);
+  // 通信や履歴の管理だけに使用する、表示しないフレーム
+  if (
+    n === 'iframe' &&
+    (/(^|;)\s*((width|height)\s*:\s*0(px|%)?|display\s*:\s*none)\s*(;|$)/i.test(a.style || '') || a.width === '0')
+  ) {
+    return [];
+  }
+  // html:frame は、移動先を href・page で指定する
+  const src = a.src || a.href || a.page;
+  const inc = src && st.cx.findPage(src, env.q.f.path);
   const q = inc && st.cx.P.get(inc);
   const css =
     n === 'iframe'
       ? [a.width, a.height].map((v, i) => v && `${i ? 'height' : 'width'}: ${/^\d+$/.test(v) ? v + 'px' : v}`)
       : [];
-  const k = q ? st.include(st, x, { q, name: '', whole: true }, env) : [a.name || a.id || a.src || ''].filter(Boolean);
+  const k = q ? st.include(st, x, { q, name: '', whole: true }, env) : [a.name || a.id || src || ''].filter(Boolean);
   return [
     el('div', k, {
       c: `cc-frame${q ? '' : ' cc-noframe'}`,

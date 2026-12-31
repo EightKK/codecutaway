@@ -1,6 +1,7 @@
 // 画面イメージのうち、GWT と SmartGWT の画面。
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { mapOf } from '../analyze.mjs';
 import { GWT_STUBS } from '../gwt.mjs';
 import { analyzeJava, skip } from '../java.mjs';
 import { elements, outline, screen } from '../screens.mjs';
@@ -155,6 +156,38 @@ public class Receipt extends Composite {
     );
     assert.equal(elements(sc).find((n) => n.n === 'button').v.length, 1);
   });
+
+  it('null を渡す部品や、呼び出し元の多い処理があっても、画面を最後まで表示する', async () => {
+    const step = (i) => `
+  static String f${i}(String s) { return s == null ? null : f${i + 1}(s + "a") + f${i + 1}(s + "b"); }`;
+    const r = await analyze({
+      [`${C}/Tools.java`]: `${IMPORTS}
+class Tools { static String title;
+  static void init(String s) { title = f0(s); }${Array.from({ length: 16 }, (_, i) => step(i)).join('')}
+  static String f16(String s) { return s; } }`,
+      [`${C}/App.java`]: `${IMPORTS}
+public class App implements EntryPoint { private Widget last;
+  public void onModuleLoad() { Tools.init(String.valueOf(GWT.create(App.class))); RootPanel.get("app").add(new ToolPanel(null)); } }`,
+      [`${C}/ToolPanel.java`]: `${IMPORTS}
+public class ToolPanel extends Composite {
+  public ToolPanel(Widget icon) { VerticalPanel p = new VerticalPanel(); initWidget(p);
+    if (icon != null) { p.add(icon); }
+    p.add(new Label(Tools.title)); p.add(new TextBox()); p.add(new Button("設定", e -> hide())); p.add(new Button("終了")); }
+  void hide() { setVisible(false); } }`,
+    });
+    assert.deepEqual(
+      r.issues.filter((i) => i.k === 'parse').map((i) => i.m),
+      [],
+    );
+    const sc = screen(r, 'ToolPanel');
+    assert.ok(!sc.over);
+    assert.deepEqual(
+      outline(sc)
+        .filter((x) => /設定|終了/.test(x))
+        .map((x) => x.trim()),
+      ['設定', '終了'],
+    );
+  });
 });
 
 describe('SmartGWT の画面', { skip }, () => {
@@ -210,5 +243,13 @@ public class LotPanel extends VLayout {
       ['使用可', '保留'],
     );
     assert.ok(sc.o.every((o) => o.a.includes('a:DS lot.fetch')));
+    // DDL がないため、項目の定義からテーブルを作成する
+    const map = mapOf(r);
+    assert.deepEqual(map.names('table'), ['lot']);
+    assert.deepEqual(map.operations('DS lot.update'), ['U lot']);
+    assert.deepEqual(
+      r.issues.filter((i) => i.k === 'table').map((i) => i.m),
+      [],
+    );
   });
 });

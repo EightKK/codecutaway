@@ -309,7 +309,7 @@ function defineStack(mx) {
       sto.push([q, j]);
     }
     const t =
-      (op >= 153 && op <= 167) || op === 198 || op === 199
+      (op >= 153 && op <= 168) || op === 198 || op === 199
         ? q + c.view.getInt16(at)
         : op === 200
           ? q + c.view.getInt32(at)

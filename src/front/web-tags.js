@@ -46,6 +46,8 @@ const GUESS = [
   [/(link|anchor)/, 'a'],
   [/(label)/, 'label'],
 ];
+/** 文言を出力するタグ。JSF のエラーの表示（h:message など）は除く。 */
+export const MESSAGE = /^(s:text|(?![hp]:)[\w-]+:message)$/i;
 /** タグに対応する HTML の要素。[要素の名前, 種類, 推定か] を返す。 */
 export function tagOf(n) {
   const t = TAGS.find(([re]) => re.test(n));
@@ -80,6 +82,21 @@ export function jsfField(n, a) {
   const v = /([\w$]+)\s*\]?\s*\}\s*$/.exec(a.value || '');
   const nm = a.id || v?.[1];
   return nm ? { n: nm, ty: t[1] || t[0] } : null;
+}
+
+/** spring:bind で対応付けた項目の名前。フォームのオブジェクトの名前は除く。 */
+export function bound(x) {
+  const at = (y) => (y.a.path || '').replace(/^\{[^}]*\}\.?/, '');
+  const l = [at(x)];
+  let form = false;
+  for (let u = x.up; u; u = u.up) {
+    form ||= /^(form|sf):form$/i.test(u.n);
+    if (/^spring:nestedpath$/i.test(u.n)) {
+      l.unshift(at(u));
+    }
+  }
+  const p = l.join('.').split('.').filter(Boolean);
+  return form || p.length < 2 ? p : p.slice(1);
 }
 
 /** 固定の選択肢（Struts 2 の #{'1':'保留','2':'解除'}、{'A','B'}）。 */

@@ -1,7 +1,8 @@
 // 処理の量の上限。結果は使用する PC の速度に依存せず、上限に達した場合は通知する。
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { analyzeFiles, analyzeFolder } from '../analyze.mjs';
+import { analyzeFiles, analyzeFolder, mapOf } from '../analyze.mjs';
+import { analyzeJava, skip } from '../java.mjs';
 
 /** 呼び出すたびに1分進む時計を使用して処理を実行する。 */
 async function withSlowClock(run) {
@@ -61,6 +62,29 @@ describe('処理の量の上限', () => {
     assert.deepEqual(
       result.issues.filter((i) => i.k === 'limit'),
       [],
+    );
+  });
+});
+
+describe('入れ子の深さの上限', { skip }, () => {
+  it('一覧に追加する値をたどる呼び出しが長く続いても、テーブルの操作を求める', async () => {
+    const depth = 1500;
+    const step = (i) => `static List<String> m${i}(String p) {
+  List<String> l = new ArrayList<>(); l.add(${i < depth - 1 ? `m${i + 1}(p).get(0) + "a"` : 'p'}); return l; }`;
+    const r = await analyzeJava(
+      {
+        'app/Lots.java': `package app; import java.util.*; import org.springframework.web.bind.annotation.*;
+@RestController public class Lots { org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @PostMapping("/lots") public void save(String s) { jdbc.update("update lot set status = ? where id = 1", m0(s).get(0)); }
+  ${Array.from({ length: depth }, (_, i) => step(i)).join('\n')} }`,
+      },
+      { 'schema.sql': 'create table lot(id int, status varchar(9));' },
+    );
+    const map = mapOf(r);
+    assert.deepEqual(map.operations('POST /lots'), ['U lot']);
+    assert.deepEqual(
+      map.updates('POST /lots').map((u) => [u.column, u.operation]),
+      [['lot.status', 'U']],
     );
   });
 });

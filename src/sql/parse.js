@@ -1,5 +1,6 @@
 // SQL の構文解析と、テーブル・カラムの参照の取得。
 import { CLIENT_COMMAND, myToPg, toPg } from './dialect.js';
+import { fromMssql } from './mssql.js';
 import { qualify } from './names.js';
 
 export let raw = null;
@@ -11,7 +12,7 @@ export const setTableNames = (names) => {
   tableNames = names;
   cache.clear();
 };
-/** そのまま解析し、できない場合は MySQL、Oracle・Db2 の構文を変換して解析する。 */
+/** そのまま解析し、できない場合は MySQL、Oracle・Db2、SQL Server の構文を変換して解析する。 */
 export const parse = (t) => {
   if (tableNames && tableNames.size !== known) {
     known = tableNames.size;
@@ -23,8 +24,9 @@ export const parse = (t) => {
       r = raw(t);
     } catch (e) {
       r = { err: e };
-      const my = myToPg(t);
-      for (const q of [my, toPg(t), my === t ? t : toPg(my)]) {
+      const ms = fromMssql(t);
+      const my = myToPg(ms);
+      for (const q of [ms, my, toPg(ms), my === ms ? t : toPg(my)]) {
         if (q === t) {
           continue;
         }

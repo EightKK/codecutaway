@@ -281,6 +281,63 @@ export function tagFile(st, x, n, env) {
   return contents(st, q, env, { vars, lits, ins, field, use, parts: null });
 }
 
+// ---------- FreeMarker のマクロ
+
+/** タグに対応する、FreeMarker のマクロの定義と、定義したファイルの画面。 */
+function macroOf(cx, q, n, d = 0) {
+  const [prefix, name] = n.split(':');
+  const own = (y) => y.n === 'ftl:macro' && y.a.name === name;
+  if (prefix !== 'ftl') {
+    const i = q.h.tags.macros.find((y) => y.prefix === prefix);
+    const p = i && cx.findPage(i.p, q.f.path);
+    const t = p && cx.P.get(p);
+    return t && t !== q ? macroOf(cx, t, `ftl:${name}`, d + 1) : null;
+  }
+  const x = q.els.find(own);
+  if (x || d > 4) {
+    return x ? { q, x } : null;
+  }
+  for (const i of q.h.inc) {
+    const p = cx.findPage(i.p, q.f.path);
+    const t = p && p !== q.f.path && cx.P.get(p);
+    const m = t && macroOf(cx, t, n, d + 1);
+    if (m) {
+      return m;
+    }
+  }
+  return null;
+}
+/** FreeMarker のマクロを展開する。 */
+export function macro(st, x, env) {
+  const m = x.n.includes(':') && x.a && env.d < MAX_DEPTH ? macroOf(st.cx, env.q, x.n) : null;
+  if (!m) {
+    return null;
+  }
+  // 名前のない引数は、定義の順番で対応付ける
+  const names = m.x.a.args.split(' ').filter(Boolean);
+  const { vars, lits } = litsOf(
+    st,
+    Object.fromEntries(Object.entries(x.a).map(([k, v]) => [/^arg\d+$/.test(k) ? names[k.slice(3)] || k : k, v])),
+    env,
+  );
+  for (const k of names) {
+    if (!vars.has(k) && !lits.has(k)) {
+      lits.set(k, '');
+    }
+  }
+  const ins = new Map(env.ins).set('#body', () => st.nodes(st, under(env, x), env));
+  const e = { ...env, q: m.q, kids: childrenOf(m.q), vars, lits, ins, d: env.d + 1, parts: null };
+  if (m.q !== env.q) {
+    head(st, m.q);
+  }
+  // 画面全体のレイアウトを定義したマクロは、body の中だけを配置する
+  const find = (l, re) => l.find((y) => re.test(y.n || ''));
+  const l = under(e, m.x);
+  const html = find(l, /^html$/i);
+  const body = html && find(under(e, html), /^body$/i);
+  return st.nodes(st, body ? under(e, body) : l, e);
+}
+
 // ---------- 別のファイルの読み込み
 
 /** 別のファイルを読み込む指定。{ q：読み込む画面、name：画面の中の部分、whole：要素自体を置き換えるか } を返す。 */

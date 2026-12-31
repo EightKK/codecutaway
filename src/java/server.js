@@ -683,10 +683,38 @@ function collectStruts2(cx) {
       conf.theme ??= /^\s*struts\.ui\.theme\s*=\s*(\w+)/m.exec(f.text)?.[1];
     }
   }
+  // 共通の結果を定義したファイル
+  const at = new Map(
+    S2.flatMap(({ f, root }) =>
+      kids(root, 'package').flatMap((pk) =>
+        kids(pk, 'global-results').flatMap((g) => kids(g, 'result').map((r) => [r, f.path])),
+      ),
+    ),
+  );
+  const packs = S2.flatMap(({ f, root }) => kids(root, 'package').map((pk) => ({ pk, d: f.path.split('/') })));
+  /** 名前に対応するパッケージ。複数のアプリに同じ名前がある場合は、フォルダーが近いものを選ぶ。 */
+  const packOf = (name, from) => {
+    const near = ({ d }) => d.findIndex((x, i) => x !== from[i]) >>> 0;
+    return packs.filter((p) => p.pk.a.name === name).sort((a, b) => near(b) - near(a))[0];
+  };
+  // 継承元のパッケージで定義した共通の結果も使用する。同じ名前の場合は、継承先を優先する
+  const globals = (pk, from, seen = new Set()) => {
+    if (!pk || seen.has(pk)) {
+      return [];
+    }
+    seen.add(pk);
+    const own = kids(pk, 'global-results').flatMap((g) => kids(g, 'result'));
+    const up = (pk.a.extends || '').split(',').flatMap((n) => {
+      const p = packOf(n.trim(), from);
+      return p ? globals(p.pk, p.d, seen) : [];
+    });
+    const nm = (r) => r.a.name || 'success';
+    return [...own, ...up.filter((r) => !own.some((o) => nm(o) === nm(r)))];
+  };
   for (const { f, root } of S2) {
     for (const pk of kids(root, 'package')) {
       const ns = pk.a.namespace || '';
-      const gr = kids(kids(pk, 'global-results')[0] || { c: [] }, 'result');
+      const gr = globals(pk, f.path.split('/'));
       for (const x of kids(pk, 'action')) {
         const nm = x.a.name || '';
         const cn = (x.a.class || '').trim();
@@ -734,7 +762,9 @@ function collectStruts2(cx) {
                   mNode.has(m.id) &&
                   /^\(\)(V|Ljava\/lang\/String;)$/.test(m.d) &&
                   re.test(m.n) &&
-                  !/^(get|is|toString)/.test(m.n)
+                  // 値の取得と、Struts が処理の前に呼び出すメソッドを除く
+                  (!/^(get|is|toString)/.test(m.n) || m.d.endsWith('V')) &&
+                  !(m.d.endsWith('V') && /^(validate|prepare)/.test(m.n))
                 ) {
                   const h = g.slice();
                   h[mi] = re.exec(m.n)[1];
@@ -782,7 +812,7 @@ function collectStruts2(cx) {
                 ? loc
                 : join(ns, loc);
             for (const s of src) {
-              navs.push({ s, to, l: r.l });
+              navs.push({ s, to, l: r.l, f: at.get(r) || f.path });
             }
           }
         }
@@ -822,8 +852,14 @@ function collectStruts2Annotations(cx) {
       const p = (nm.startsWith('/') ? nm : join(ns || '', nm)) + conf.ext2;
       s2(c, m, p);
       for (const r of [...L1(a.a.results), ...RS(c.anns), ...RS(m.anns)]) {
-        if (r.a?.location) {
-          navs.push({ s: mNode.get(m.id).id, to: r.a.location, l: mNode.get(m.id).l });
+        const pa = L1(r.a?.params);
+        const at = (k) => pa[pa.indexOf(k) + 1 || -1];
+        const to = /redirect-?action|chain/i.test(r.a?.type || '')
+          ? join(at('namespace') ?? ns ?? '', (at('actionName') || r.a.location || '').replace(/[!?].*$/, '')) +
+            conf.ext2
+          : r.a?.location;
+        if (to && !/json|stream/i.test(r.a.type || '')) {
+          navs.push({ s: mNode.get(m.id).id, to, l: mNode.get(m.id).l });
         }
       }
     };
