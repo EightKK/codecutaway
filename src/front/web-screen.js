@@ -1,20 +1,23 @@
 // HTML・JSP・Thymeleaf の画面を、画面の再現に使用する要素の木に変換する。形式は src/front/screen/index.js の結果と同じ。
 
-import { includeOf, included, insertOf, layouts, sharedTiles, tagFile } from './web-layout.js';
+import { includeOf, included, insertOf, layouts, macro, sharedTiles, tagFile } from './web-layout.js';
 import { pathIn } from './web-path.js';
 import { isJava, javaExpr, nest, scriptVars } from './web-scriptlet.js';
 import { composite, loopEnv } from './web-composite.js';
-import { fixedList, tagOf } from './web-tags.js';
+import { MESSAGE, bound, fixedList, tagOf } from './web-tags.js';
 
 const SKIP =
-  /^(script|noscript|style|link|meta|base|title|head|noframes|c:(set|remove|param)|fmt:(set\w*|bundle|param|requestencoding)|spring:(argument|param|bind|hasbinderrors|htmlescape)|jsp:(usebean|setproperty|params?|attribute|directive\.(page|taglib|tag|attribute|variable)|output|declaration|scriptlet|expression)|s:(set|push|param|bean|generator|append|merge|subset|sort|debug|token|head|i18n)|form:errors|s:(fielderror|actionerror|actionmessage)|sx:(head|bind)|html:(errors|messages|base|javascript|xhtml)|stripes:(messages|errors|param|layout-component-?)|tiles:(import|use|put|add|define)\w*|decorator:(head|usepage)|f:(validat|convert|ajax|param|attribute|metadata|loadbundle|setproperty)\w*|[hp]:(message|messages|growl|head|outputscript|outputstylesheet|ajaxstatus|ajax)|ui:(param|remove))$/i;
+  /^(script|noscript|style|link|meta|base|title|head|noframes|c:(set|remove|param)|fmt:(set\w*|param|requestencoding)|spring:(argument|param|hasbinderrors|htmlescape)|jsp:(usebean|setproperty|params?|attribute|directive\.(page|taglib|tag|attribute|variable)|output|declaration|scriptlet|expression)|s:(set|param|append|merge|debug|token|head)|form:errors|s:(fielderror|actionerror|actionmessage)|sx:(head|bind)|html:(errors|messages|base|javascript|xhtml)|stripes:(messages|errors|param|layout-component-?)|tiles:(import|use|put|add|define)\w*|decorator:(head|usepage)|f:(validat|convert|ajax|param|attribute|metadata|loadbundle|setproperty)\w*|[hp]:(message|messages|growl|head|outputscript|outputstylesheet|ajaxstatus|ajax)|ui:(param|remove)|ftl:macro)$/i;
 const LOOP = /^(c:foreach|c:fortokens|s:iterator|logic:iterate|nested:iterate|ui:repeat|jsp:each)$/i;
 const WHEN =
   /^(c:if|c:when|s:if|s:elseif|jsp:if|jsp:elseif|logic:(?!iterate|redirect|forward)\w+|sec:authorize|shiro:\w+)$/i;
 const ELSE = /^(c:otherwise|s:else|jsp:else)$/i;
 const VALUE =
   /^(c:out|s:property|s:date|bean:write|nested:write|fmt:format\w+|jsp:getproperty|spring:(transform|eval)|h:output(text|format))$/i;
-const MESSAGE = /^(bean:message|fmt:message|spring:message|s:text)$/i;
+/** html・body の要素がなくても、画面として表示するファイル。 */
+const PART = /\.(jspx?|xhtml|ftl)$/i;
+/** Struts 2 のタグの出力を定義する、テーマのテンプレート。 */
+const THEME = /(^|\/)template\/[^/]+\/[^/]+\.ftl$/;
 const MAX = 6000;
 /** 普段の画面には表示されない条件（エラーの表示と、データがない場合の表示）か。 */
 const rare = (t) =>
@@ -38,7 +41,7 @@ export function webScreens(cx) {
   // ほかの画面から読み込まれる部品は、読み込む側の画面の中に表示する
   const used = new Set([...sharedTiles(cx), ...cx.edges.filter((e) => e.k === 'child').map((e) => e.t)]);
   for (const q of P.values()) {
-    if (idx.get(q.id)?.k !== 'page' && (used.has(q.id) || !/\.(jspx?|xhtml)$/i.test(q.f.path))) {
+    if (idx.get(q.id)?.k !== 'page' && (used.has(q.id) || !PART.test(q.f.path) || THEME.test(q.f.path))) {
       continue;
     }
     try {
@@ -303,7 +306,17 @@ function value(st, e, env) {
   if (isJava(x)) {
     x = javaExpr(x);
   }
-  const p = pathIn(x);
+  let p = pathIn(x);
+  // spring:bind で対応付けた項目の、名前と値
+  if (p[0] === 'status' && p.length > 1 && env.bind) {
+    if (p[1] === 'expression') {
+      return env.bind.join('.');
+    }
+    if (/^error/.test(p[1])) {
+      return '';
+    }
+    p = [...env.bind];
+  }
   // タグファイルの属性と、読み込む画面に渡す値
   const lit = p[0] === 'param' ? p.join('.') : p.length === 1 ? p[0] : '';
   if (env.lits.has(lit)) {
@@ -356,7 +369,10 @@ function element(st, x, n, env) {
   if (part) {
     return element(st, part.x, part.x.n.toLowerCase(), part.env);
   }
-  const own = insertOf(st, x, n, env) || tagFile(st, x, n, env) || composite(st, x, n, env);
+  if (n === 'spring:bind' || n === 'spring:nestedpath') {
+    return nodes(st, under(env, x), { ...env, bind: bound(x) });
+  }
+  const own = insertOf(st, x, n, env) || tagFile(st, x, n, env) || macro(st, x, env) || composite(st, x, n, env);
   if (own) {
     return own;
   }
@@ -452,7 +468,7 @@ export function plain(st, x, n, env) {
   const bind =
     th(a, 'field') ??
     a.path ??
-    (/^(s|sx|html|nested|stripes):/.test(n) || tagOf(n)?.[2] ? (a.property ?? a.name) : undefined);
+    (/^(s|sx|html|nested|stripes):/.test(n) || tagOf(n)?.[2] ? (a.property ?? a.name ?? a.key) : undefined);
   const val = th(a, 'value');
   if (/^(input|select|textarea|option|button)$/.test(tag) && !/^(password|file)$/.test(type)) {
     if (val !== undefined) {

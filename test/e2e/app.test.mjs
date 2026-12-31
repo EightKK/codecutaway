@@ -397,6 +397,42 @@ const show = async () => { target.value = await (await fetch('/api/lot')).json()
     await p.close();
   });
 
+  it('画面イメージの左の一覧は、画面を選択してもスクロールの位置を保つ', async () => {
+    const pages = Object.fromEntries(
+      Array.from({ length: 80 }, (_, i) => [
+        `p${100 + i}.jsp`,
+        `<html><head><title>画面${100 + i}</title></head><body><h1>内容${100 + i}</h1><a href="p179.jsp">最後の画面へ</a></body></html>`,
+      ]),
+    );
+    const p = await openWith([['repo', { src: { main: { webapp: pages } } }]]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    const list = p.locator('.side .list');
+    const top = () => p.locator('.side .list .on').evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const inView = () =>
+      list.evaluate((e) => {
+        const [a, b] = [e, e.querySelector('.on')].map((x) => x.getBoundingClientRect());
+        return b.top >= a.top && b.bottom <= a.bottom;
+      });
+    await list.evaluate((e) => (e.scrollTop = 900));
+    // 表示範囲の中央付近の行を選択する
+    const text = await list.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 3).closest('button').innerText;
+    });
+    const row = list.locator('button', { hasText: /p\d+\.jsp/.exec(text)[0] });
+    const before = Math.round((await row.boundingBox()).y);
+    await row.click();
+    await p.frameLocator('.scf').locator('h1').waitFor();
+    assert.equal(await top(), before);
+    // 一覧の表示範囲の外にある画面へ移動した場合は、その画面が見える位置にスクロールする
+    await p.frameLocator('.scf').locator('a').click();
+    await p.click('.detail li:has-text("p179.jsp") button');
+    await p.frameLocator('.scf').locator('h1', { hasText: '内容179' }).waitFor();
+    assert.equal(await inView(), true);
+    await p.close();
+  });
+
   it('画面イメージで、タブを切り替え、リンクの移動先の画面とタブを表示する', async () => {
     const p = await openWith([
       [

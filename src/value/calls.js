@@ -1,7 +1,7 @@
 // メソッドの呼び出しの結果の取得。
 import { GWT_LIB } from '../common/gwt-lib.js';
 import { NEXT } from '../common/next.js';
-import { EMP, LOOP, NIL, PL, S, SAME, UN, UNBOX, addends, alts, cv, jq, mayb, tally } from './common.js';
+import { EMP, LOOP, MAX_NEST, NIL, PL, S, SAME, UN, UNBOX, addends, alts, cv, jq, mayb, tally } from './common.js';
 
 /** メソッドの呼び出しの結果を求めるメソッド。 */
 export const callMethods = {
@@ -22,7 +22,7 @@ export const callMethods = {
     if (!M?.r && r && /\.name\(\)Ljava\/lang\/String;$/.test(id)) {
       return this.ext('java/lang/Enum', 'name', r, a, d, -1, null) || keep;
     }
-    if (!M?.r || d > 48 || this.stack.filter((x) => x === id).length > 1) {
+    if (!M?.r || d > 48 || this.nest > MAX_NEST || this.stack.filter((x) => x === id).length > 1) {
       return keep;
     }
     this.stack.push(id);

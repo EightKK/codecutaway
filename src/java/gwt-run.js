@@ -4,6 +4,8 @@ import { libCall, libInit } from './gwt-widgets.js';
 import { bindUi } from './gwt-uibinder.js';
 
 const MAX_STEPS = 40_000;
+/** 画面の外の処理から1つの値を求めるときに、実行する処理の上限。 */
+const MAX_LOOKUP = 2000;
 const MAX_DEPTH = 26;
 /** ライブラリーの処理のうち、受け取った値の内容をそのまま返すもの。 */
 const SAME =
@@ -105,6 +107,7 @@ export class Run {
       mode: 'main',
       evt: null,
       steps: 0,
+      limit: MAX_STEPS,
       depth: 0,
       stack: [],
       later: [],
@@ -114,6 +117,8 @@ export class Run {
       done: new Set(),
       statv: new Map(),
       deep: 0,
+      // 値を求める処理を、途中で打ち切ったか
+      cut: false,
       alts: new Set(),
       sym: new Map(),
       found: new Map(),
@@ -125,17 +130,19 @@ export class Run {
 
   // ---------- 式の値 ----------
 
+  /** 式の値。分からない場合は undefined（null は返さない）。 */
   ev(e, fr, d = 0) {
     if (!e || d > 40) {
+      this.cut ||= !!e;
       return undefined;
     }
     switch (e.k) {
       case 'c':
         return { c: e.v };
       case 'this':
-        return fr.self;
+        return fr.self ?? undefined;
       case 'p':
-        return fr.arg(e.i);
+        return fr.arg(e.i) ?? undefined;
       case 'new':
         return this.create(e, fr);
       case 'lam':
@@ -145,15 +152,15 @@ export class Run {
       case 'arr':
         return { arr: e.a.map((x) => this.ev(x, fr, d + 1)), ex: e.a, fr };
       case 'f':
-        return this.field(this.ev(e.r, fr, d + 1), e, d);
+        return this.field(this.ev(e.r, fr, d + 1), e, d) ?? undefined;
       case 's':
-        return this.stat(e);
+        return this.stat(e) ?? undefined;
       case 'm':
-        return this.result(e, fr, d);
+        return this.result(e, fr, d) ?? undefined;
       case 'x':
-        return this.lib(e, fr, d);
+        return this.lib(e, fr, d) ?? undefined;
       case 'alt':
-        return this.alt(e, fr, d);
+        return this.alt(e, fr, d) ?? undefined;
       case 'cat':
         return { tx: this.cat(e, fr, d) };
       case 'calc': {
@@ -292,13 +299,14 @@ export class Run {
   /** 画面を組み立てる処理の外で設定するフィールドの値。設定する箇所から求める。 */
   assigned(o, n, d) {
     const key = `${o}.${n}`;
-    if (this.found.has(key)) {
+    if (this.found.has(key) || this.env.none.has(key)) {
       return this.found.get(key);
     }
     if (this.deep > 5 || d > 30) {
+      this.cut = true;
       return undefined;
     }
-    this.deep++;
+    const back = this.enter();
     let v;
     for (const x of (this.env.sets.get(key) || []).slice(0, 4)) {
       const y = this.ev(x.e, this.symbolic(x.id), d + 1);
@@ -307,13 +315,33 @@ export class Run {
         break;
       }
     }
-    this.deep--;
     this.keep(key, v);
+    back();
     return v;
   }
-  /** 求めた値を保存する。途中で打ち切った可能性がある場合は、保存しない。 */
+  /** 画面の外の処理から値を求める。処理の件数は、画面を組み立てる処理とは別に数える。 */
+  enter() {
+    const { cut, steps, limit, over } = this;
+    this.cut = false;
+    if (!this.deep++) {
+      this.limit = steps + MAX_LOOKUP;
+    }
+    return () => {
+      if (!--this.deep) {
+        Object.assign(this, { steps, limit, over });
+      }
+      this.cut ||= cut;
+    };
+  }
+  /**
+   * 求めた値を保存する。途中で打ち切った場合（this.cut）は、値がないことを保存しない。
+   * 最後まで調べて値がない場合は、結果が画面によって変わらないため、すべての画面で共有する。
+   * 処理の上限まで調べて値がない場合も、同じ結果になるため共有する。
+   */
   keep(key, v) {
-    if (v !== undefined || !this.deep) {
+    if (v === undefined && (!this.cut || (this.deep === 1 && this.steps > this.limit))) {
+      this.env.none.add(key);
+    } else if (v !== undefined || this.deep === 1) {
       this.found.set(key, v);
     }
   }
@@ -325,13 +353,14 @@ export class Run {
       return i === api.i ? env.dataOf(api.id) : undefined;
     }
     const key = `${id}#${i}`;
-    if (this.found.has(key)) {
+    if (this.found.has(key) || env.none.has(key)) {
       return this.found.get(key);
     }
     if (this.deep > 5) {
+      this.cut = true;
       return undefined;
     }
-    this.deep++;
+    const back = this.enter();
     let v;
     for (const x of (env.callers.get(id) || []).slice(0, 6)) {
       if (x.id === id) {
@@ -343,8 +372,8 @@ export class Run {
         break;
       }
     }
-    this.deep--;
     this.keep(key, v);
+    back();
     return v;
   }
   symbolic(id) {
@@ -391,14 +420,18 @@ export class Run {
       return this.prop(r, env.propOf(id, m));
     }
     if (!m || (fr.sym && this.deep > 4)) {
+      this.cut ||= !!m;
       return undefined;
     }
     const to = this.dispatch(e.id, r, fr);
+    const { cut } = this;
+    this.cut = false;
     const v = to && this.call(to, r, args());
+    if (fr.sym ? v === undefined && !this.cut : v !== undefined) {
+      fr.ret.set(e, v);
+    }
+    this.cut ||= cut;
     if (v !== undefined) {
-      if (!fr.sym) {
-        fr.ret.set(e, v);
-      }
       return v;
     }
     const p = !r && !m.code?.length ? null : env.propOf(id, m, 1);
@@ -441,6 +474,7 @@ export class Run {
       }
     }
     if (this.alts.has(e)) {
+      this.cut = true;
       return undefined;
     }
     this.alts.add(e);
@@ -607,6 +641,7 @@ export class Run {
   /** 条件が成立するか。分からない場合は null。 */
   truth(c, fr, d = 0) {
     if (!c || d > 12) {
+      this.cut ||= !!c;
       return null;
     }
     if (c.k === 'not') {
@@ -614,9 +649,16 @@ export class Run {
       return v === null ? null : !v;
     }
     if (c.k === 'and' || c.k === 'or') {
-      const l = c.a.map((x) => this.truth(x, fr, d + 1));
       const z = c.k === 'or';
-      return l.includes(z) ? z : l.includes(null) ? null : !z;
+      let r = !z;
+      for (const x of c.a) {
+        const v = this.truth(x, fr, d + 1);
+        if (v === z) {
+          return z;
+        }
+        r = v === null ? null : r;
+      }
+      return r;
     }
     if (c.k === 'cmp') {
       const [a, b] = c.a.map((x) => this.ev(x, fr, d + 1));
@@ -624,7 +666,7 @@ export class Run {
       const nul = (x) => x && x.c === null;
       if (eq && (nul(a) || nul(b))) {
         const x = nul(a) ? b : a;
-        if (x === undefined || x.st) {
+        if (!x || x.st) {
           return null;
         }
         return nul(x) === (c.o === '==');
@@ -825,6 +867,7 @@ export class Run {
   call(id, self, args) {
     const info = this.env.J.infos.get(id);
     if (!info || this.depth > MAX_DEPTH || this.stack.filter((x) => x === id).length > 1) {
+      this.cut ||= !!info;
       return undefined;
     }
     this.done.add(id);
@@ -833,8 +876,8 @@ export class Run {
     this.depth++;
     this.stack.push(id);
     for (const s of this.env.seq(info)) {
-      if (++this.steps > MAX_STEPS) {
-        this.over = true;
+      if (++this.steps > this.limit) {
+        this.over = this.cut = true;
         break;
       }
       const c = this.region(s.x.c, fr);

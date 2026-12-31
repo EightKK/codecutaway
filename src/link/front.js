@@ -173,13 +173,14 @@ async function analyzeScreens(fx) {
   cx.front = { files: frontFiles.map((f) => f.path), imports: F.imports };
   const F1 = { http: F.http.slice(), navs: F.navs };
   if (W) {
-    F.nodes.push(...W.nodes);
-    F.edges.push(...W.edges);
-    F.http.push(...W.http.map((h) => ({ ...h, web: 1 })));
-    F.errors.push(...W.errors);
+    // 件数が多いと push(...) の引数の上限を超えるため、concat でまとめる
+    F.nodes = F.nodes.concat(W.nodes);
+    F.edges = F.edges.concat(W.edges);
+    F.http = F.http.concat(W.http.map((h) => ({ ...h, web: 1 })));
+    F.errors = F.errors.concat(W.errors);
   }
   if (GW) {
-    F.http.push(...GW.http);
+    F.http = F.http.concat(GW.http);
   }
   void F1;
   for (const e of F.errors) {
@@ -581,6 +582,8 @@ function prepareEntry(fx) {
     }
     return df.length ? df : w.map(([e]) => [e, true]);
   };
+  // JSP などに直接書いた URL の先頭にあるコンテキストパス
+  const roots = W?.roots || new Set();
   const urlEps = (u0, m, h = { m }) => {
     if (external(u0)) {
       return [];
@@ -599,6 +602,11 @@ function prepareEntry(fx) {
     if (!r.length && ctx && u.startsWith(ctx + '/')) {
       r = match(u.slice(ctx.length), m);
     }
+    const top = !r.length && roots.size && /^\/[^/]+(?=\/)/.exec(u)?.[0];
+    if (top && roots.has(top)) {
+      u = u.slice(top.length);
+      r = match(u, m);
+    }
     if (!r.length && /\.(action|do|html?)$/.test(u)) {
       r = match(u.replace(/\.\w+$/, ''), m);
     }
@@ -612,8 +620,10 @@ function prepareEntry(fx) {
     r = r.filter(([e]) => !/^\/\*{1,2}$/.test(e.p || '') || /\/\*$/.test(u));
     return r.length ? byQuery(byCondition(r, u0, h), qs) : [];
   };
+  contextRoots({ W, eps, roots }, urlEps);
   // 画面を表示する API
   const viewEps = new Map();
+  const lost = new Set();
   const pageNav = (s, to, l, o = {}) => {
     if (!W && !eps.length) {
       return;
@@ -682,14 +692,27 @@ function prepareEntry(fx) {
         return;
       }
     }
-    const r = urlEps(to.startsWith('/') ? to : '/' + to, red ? 'GET' : null);
+    let r = urlEps(to.startsWith('/') ? to : '/' + to, red ? 'GET' : null);
+    if (!r.length && !to.startsWith('/')) {
+      // リクエストの URL からの相対パス
+      for (const e of eps) {
+        if (!r.length && e.p && (e.an.id === s || (e.mid && mNode.get(e.mid)?.id === s))) {
+          r = urlEps(e.p.replace(/[^/]*$/, '') + to, red ? 'GET' : null);
+        }
+      }
+    }
     for (const [e] of r.slice(0, 3)) {
       if (e.an.id !== s) {
         edges.push({ s, t: e.an.id, k: 'nav', l });
       }
     }
     if (!r.length && !o.opt && /\.(jsp|html?|xhtml)$/.test(to) && !/\{/.test(to)) {
-      issue('noapi', `画面のファイルが見つかりません: ${to}`, { id: s, f: nIdx.get(s)?.f, l });
+      // 設定ファイルの共通の移動先は、使用する処理の数にかかわらず1件にまとめる
+      const k = `${to}\n${o.f}\n${l}`;
+      if (!o.f || !lost.has(k)) {
+        lost.add(k);
+        issue('noapi', `画面のファイルが見つかりません: ${to}`, { id: s, f: o.f || nIdx.get(s)?.f, l });
+      }
     }
   };
   const seenV = new Set();
@@ -719,6 +742,30 @@ function prepareEntry(fx) {
     return o;
   };
   Object.assign(fx, { byQuery, urlEps, seenV, epsOfPage });
+}
+
+/**
+ * コンテキストパスを求める。URL の先頭の階層を除くと API・画面に一致し、
+ * その階層で始まる API・画面がない場合に、コンテキストパスとみなす。
+ */
+function contextRoots({ W, eps, roots }, urlEps) {
+  if (!W) {
+    return;
+  }
+  const top = (u) => /^\/([\w.-]+)(?=\/)/.exec(u || '')?.[0];
+  const own = new Set([...eps.map((e) => top(e.p)), ...[...W.P.keys()].map((p) => top(W.root(p)))]);
+  for (const x of [...W.http, ...W.navs]) {
+    for (const u of x.u) {
+      const t = top(u);
+      if (!t || own.has(t) || roots.has(t)) {
+        continue;
+      }
+      const v = u.slice(t.length);
+      if (urlEps(v, null).length || W.findPage(v.replace(/[?#].*$/, ''))) {
+        roots.add(t);
+      }
+    }
+  }
 }
 
 /** 静的なリンクと、location による移動を対応付ける。 */

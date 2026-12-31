@@ -1,6 +1,6 @@
 // 状態遷移。区分値のカラムごとに、登録・更新する処理から、変更前後の状態を求めて表示する。
 import { detail } from './detail.js';
-import { h, num } from './dom.js';
+import { h, keepScroll, num } from './dom.js';
 import { condEl } from './expr.js';
 import { both, jp, sub, title } from './kinds.js';
 import { layout } from './layout.js';
@@ -570,7 +570,7 @@ function stateSide(sx) {
     ls,
   );
   drawL();
-  ls.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  keepScroll(ls, q);
   Object.assign(sx, { q, cen, L });
   return false;
 }

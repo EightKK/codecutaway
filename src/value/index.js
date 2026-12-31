@@ -1,6 +1,6 @@
 // 設定値の追跡。API などを起点に呼び出しをたどり、カラムに設定する値と条件を求める。
 import { callMethods } from './calls.js';
-import { ALK, ETC, LOOP, NIL, UN, addends, alts, cv, fixed, hasLoop, nPar } from './common.js';
+import { ALK, ETC, LOOP, MAX_NEST, NIL, UN, addends, alts, cv, fixed, hasLoop, nPar } from './common.js';
 import { fieldMethods } from './fields.js';
 import { moveMethods } from './moves.js';
 import { rangeMethods } from './range.js';
@@ -15,6 +15,7 @@ export class Values {
     this.x = v.x;
     this.names = names;
     this.fid = 0;
+    this.nest = 0;
     this.docs = new Map();
   }
 
@@ -46,11 +47,18 @@ export class Values {
     if (c) {
       return c;
     }
-    if (d > 60 || --this.budget < 0) {
+    // d は、別の呼び出しの値を調べるときに小さい値から数え直すため、入れ子の全体の深さも制限する
+    if (d > 60 || this.nest > MAX_NEST || --this.budget < 0) {
       return UN;
     }
     fr.memo.set(mk, UN);
-    let r = this.e1(this.x[i], fr, d + 1, i) || UN;
+    let r;
+    this.nest++;
+    try {
+      r = this.e1(this.x[i], fr, d + 1, i) || UN;
+    } finally {
+      this.nest--;
+    }
     if (ALK.has(this.x[i][0])) {
       r = this.alias(r, i, fr);
     }

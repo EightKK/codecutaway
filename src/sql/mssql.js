@@ -26,6 +26,20 @@ const clean = (s) =>
   s.replace(/N?'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\/|"[^"\n]*"|\[([^\]\n]+)\]/gi, (z, name) =>
     name !== undefined ? `"${name.replace(/"/g, ' ').toLowerCase()}"` : /^(--|\/\*)/.test(z) ? spaces(z) : z,
   );
+/**
+ * プログラムの SQL を変換する。[名前] を "名前" に置き換え、件数の指定（TOP）とロックの指定（NOLOCK など）を除く。
+ * 配列の添字（a[1]、array[…]）は変更しない。
+ */
+export const fromMssql = (s) =>
+  (/(^|[\s,(.=])\[[^\]\d'?]/.test(s) && !/\barray\s*\[/i.test(s) ? clean(s) : s)
+    .replace(
+      /(\bselect\s+(?:distinct\s+|all\s+)?)top\s*(?:\(\s*(?:\d+|\?)\s*\)|\d+|\?)(\s+percent\b)?(\s+with\s+ties\b)?/gi,
+      '$1',
+    )
+    .replace(
+      /\bwith\s*\(\s*(?:(?:nolock|rowlock|updlock|readpast|holdlock|tablockx?|readuncommitted)\s*,?\s*)+\)/gi,
+      '',
+    );
 /** 文字列と名前の内容を「_」にする。括弧、カンマ、命令の位置を調べるために使用する。 */
 const outline = (s) =>
   s.replace(/'(?:[^']|'')*'|"[^"\n]*"/g, (z) => z[0] + z.slice(1, -1).replace(/[^\n]/g, '_') + z[0]);
@@ -302,7 +316,9 @@ export function splitMssql(text) {
   let line = 1;
   for (const [i, x] of text.split(/^([ \t]*go(?:[ \t]+\d+)?[ \t]*;?[ \t]*)$/im).entries()) {
     if (i % 2 === 0) {
-      out.push(...batch(x, line));
+      for (const y of batch(x, line)) {
+        out.push(y);
+      }
     }
     line += x.split('\n').length - 1;
   }

@@ -165,6 +165,95 @@ describe('JSP の画面', () => {
     );
   });
 
+  it('ほかのタグの中に書いたタグがあっても、入力欄とリンクを表示する', async () => {
+    const r = await analyzeFiles([
+      { path: 'src/main/resources/messages.properties', text: 'btn.save=保存\n' },
+      {
+        path: `${WEB}/edit.jsp`,
+        text: `<%@ taglib uri="/WEB-INF/app.tld" prefix="app"%><html><head><title>編集</title><body><form action="/a.do">
+<input type="text" name="code" value="<c:out value="\${item.code}"/>" <c:if test="\${locked}">readonly="readonly"</c:if>>
+<select name="kind"><option value="1" <c:if test="\${item.kind == '1'}">selected</c:if>>部品</option></select>
+<a class="<c:if test="\${on}">on</c:if>" href="<app:url value="/list.jsp"/>">一覧</a>
+<input type="submit" value='<app:message code="btn.save"/>'></form></body></html>`,
+      },
+    ]);
+    assert.deepEqual(outline(screen(r, 'edit.jsp')), [
+      'form',
+      ' input 「code」 =＜item.code＞',
+      ' select 「kind」',
+      '  option =1',
+      '   部品',
+      ' a',
+      '  一覧',
+      ' input =保存',
+    ]);
+  });
+
+  it('spring:bind で対応付けた入力欄と、名前を key だけで指定した Struts 2 の入力欄を表示する', async () => {
+    const r = await analyze({
+      'bind.jsp': `<html><body><spring:bind path="lot.note"><input type="text" name="\${status.expression}" value="\${status.value}"/></spring:bind>
+<s:push value="lot"><s:textfield key="lot.lotNo" theme="simple"/></s:push></body></html>`,
+    });
+    assert.deepEqual(
+      outline(screen(r, 'bind.jsp')).filter((x) => /input/.test(x)),
+      ['input 「note」 =＜note＞', 'input 「lot.lotNo」 =＜lot.lotNo＞'],
+    );
+  });
+
+  it('FreeMarker の条件・繰り返し・マクロ・タグを反映する', async () => {
+    const r = await analyze({
+      'layout.ftl': `<#macro page title menu=true><html><head><title>\${title}</title></head><body><h1>\${title!"-"}</h1><#nested></body></html></#macro>`,
+      'lots.ftl': `<#import "/layout.ftl" as l>
+<#-- 一覧 --><@l.page title="ロット一覧">
+<#if (lots?size > 0)><table><#list lots as lot><tr class="<#if lot_index % 2 == 0>even<#else>odd</#if>"><td>\${lot.lotNo?html}</td></tr></#list></table>
+<#elseif message??><p>\${message}</p><#else><p>ロットがありません。</p></#if>
+<@s.form action="save" theme="simple"><@s.textfield name="note" label="備考"/></@s.form></@l.page>`,
+    });
+    assert.deepEqual(outline(screen(r, 'lots.ftl')), [
+      'h1',
+      ' ロット一覧',
+      'table [fn:length(lots) gt 0]',
+      ' tr',
+      '  td',
+      '   ＜lots.lotNo＞',
+      'p [not empty message：非表示]',
+      ' ＜message＞',
+      'p [それ以外：非表示]',
+      ' ロットがありません。',
+      'form',
+      ' label',
+      '  備考',
+      ' input 「備考」 =＜note＞',
+    ]);
+  });
+
+  it('SiteMesh のデコレーターが FreeMarker の場合も、画面の内容を配置する', async () => {
+    const r = await analyze({
+      'WEB-INF/decorators.xml':
+        '<decorators defaultdir="/WEB-INF/decorators"><decorator name="main" page="main.jsp"><pattern>/*</pattern></decorator></decorators>',
+      'WEB-INF/decorators/main.jsp':
+        '<html><head><title>${title}</title>${head}</head><body><#include "/WEB-INF/header.jsp"><main>${body}</main></body></html>',
+      'WEB-INF/header.jsp': '<p>共通のヘッダー</p>',
+      'lots.jsp': '<html><head><title>ロット</title></head><body><h1>ロット一覧</h1></body></html>',
+    });
+    assert.deepEqual(outline(screen(r, 'lots.jsp')), ['p', ' 共通のヘッダー', 'main', ' h1', '  ロット一覧']);
+  });
+
+  it('Struts の html:frame の画面を表示し、非表示の iframe を除く', async () => {
+    const r = await analyze({
+      'frames.jsp':
+        '<html:html><frameset cols="200,*"><html:frame href="menu.jsp"/><html:frame page="/main.jsp"/></frameset></html:html>',
+      'menu.jsp': '<html><body><p>メニュー</p></body></html>',
+      'main.jsp': '<html><body><h1>一覧</h1><iframe name="h" src="" style="width:0;height:0"></iframe></body></html>',
+    });
+    assert.deepEqual(
+      outline(screen(r, 'frames.jsp'))
+        .filter((x) => !/div/.test(x))
+        .map((x) => x.trim()),
+      ['p', 'メニュー', 'h1', '一覧'],
+    );
+  });
+
   it('独自のタグの種類を、タグの名前から推定する', async () => {
     const r = await analyze({
       'a.jsp': `<html><body><my:codeSelect name="kind" label="区分"/><my:dateBox property="from" title="開始日"/><my:frame><p>内容</p></my:frame></body></html>`,

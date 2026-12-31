@@ -666,14 +666,36 @@ export function finishWeb(cx) {
       }
     }
   }
+  // 複数の値がある変数を含む URL は、値ごとの URL にする
+  const each = (u, alts, d = 0) => {
+    const m = /\{@(\w+)\}/.exec(u);
+    const l = m && d < 4 && alts?.get(m[1]);
+    return l
+      ? l.flatMap((v) =>
+          each(
+            u.replace(m[0], () => v),
+            alts,
+            d + 1,
+          ),
+        )
+      : [u];
+  };
   for (const x of http) {
     if (x.u.some((u) => u?.includes('{@'))) {
-      x.u = x.u.flatMap((u) => {
-        const m = /\{@(\w+)\}/.exec(u);
-        const l = m && P.get(x.from)?.h.alts.get(m[1]);
-        return l ? l.map((v) => u.replace(m[0], v)) : [u];
-      });
+      x.u = x.u.flatMap((u) => each(u, P.get(x.from)?.h.alts)).slice(0, 40);
     }
   }
-  return { nodes, edges, http, navs, errors, findPage, root, P, idx, screens: eventsOnly ? null : webScreens(cx) };
+  return {
+    nodes,
+    edges,
+    http,
+    navs,
+    errors,
+    findPage,
+    root,
+    roots: cx.roots,
+    P,
+    idx,
+    screens: eventsOnly ? null : webScreens(cx),
+  };
 }

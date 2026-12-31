@@ -1,5 +1,5 @@
 // 「画面イメージ」の画面。ソースから再現した画面に、入力した値の登録先と、表示する値の取得元を対応付けて表示する。
-import { h, num } from './dom.js';
+import { h, keepScroll, num } from './dom.js';
 import { valueEl } from './expr.js';
 import { both, jp, title } from './kinds.js';
 import { layout } from './layout.js';
@@ -136,10 +136,7 @@ function pages(cx, side) {
     ls,
   );
   draw();
-  const on = ls.querySelector('.on');
-  if (on) {
-    requestAnimationFrame(() => on.scrollIntoView({ block: 'nearest' }));
-  }
+  keepScroll(ls, q);
 }
 
 function center(cx) {

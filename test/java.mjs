@@ -69,8 +69,11 @@ const listFiles = (dir) =>
     .filter((x) => x.isFile())
     .map((x) => path.join(x.parentPath, x.name));
 
-/** sources は、パッケージからのパスとソースの組。others は、そのほかのファイル。stubs は、追加の宣言。 */
-export async function analyzeJava(sources, others = {}, stubs = {}) {
+/**
+ * sources は、パッケージからのパスとソースの組。others は、そのほかのファイル。stubs は、追加の宣言。
+ * patch は、コンパイルしたクラスファイルの内容を変更する処理（現在の javac で作成できない形式のテストに使用する）。
+ */
+export async function analyzeJava(sources, others = {}, stubs = {}, patch = (bytes) => bytes) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-java-'));
   try {
     const write = (base, files) =>
@@ -93,7 +96,7 @@ export async function analyzeJava(sources, others = {}, stubs = {}) {
       ...Object.entries(others).map(([name, text]) => ({ path: name, text })),
       ...listFiles(path.join(dir, 'target')).map((file) => ({
         path: path.relative(dir, file).split(path.sep).join('/'),
-        bytes: new Uint8Array(fs.readFileSync(file)),
+        bytes: patch(new Uint8Array(fs.readFileSync(file)), path.basename(file)),
       })),
     ]);
   } finally {

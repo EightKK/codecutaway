@@ -499,6 +499,8 @@ function environment(cx) {
     fileNo,
     sets,
     callers,
+    // 値を求められないことが分かっている、フィールドとメソッドの引数
+    none: new Set(),
     callbacks,
     css,
     evOf,

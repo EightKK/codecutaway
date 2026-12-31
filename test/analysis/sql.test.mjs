@@ -1,7 +1,8 @@
 // DDL の解析。小さなファイルを、その場で作成して解析する。
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { analyzeFiles } from '../analyze.mjs';
+import { analyzeFiles, mapOf } from '../analyze.mjs';
+import { analyzeJava, skip } from '../java.mjs';
 
 const tablesOf = async (text) => {
   const result = await analyzeFiles([{ path: 'schema.sql', text }]);
@@ -247,6 +248,34 @@ GO
     assert.deepEqual(
       result.issues.map((x) => [x.k, x.l]),
       [['parse', 3]],
+    );
+  });
+});
+
+describe('SQL Server の構文を使用するプログラムの SQL', { skip }, () => {
+  it('角括弧で囲んだ名前、TOP、NOLOCK を含む SQL から、テーブルの操作を求める', async () => {
+    const r = await analyzeJava(
+      {
+        'app/Lots.java': `package app; import org.springframework.web.bind.annotation.*;
+@RestController public class Lots { org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @PostMapping("/a") public void a(String s) { jdbc.update("update [dbo].[lot] set [status] = ? where id = 1", s); }
+  @PostMapping("/b") public void b(int s) { jdbc.update("SELECT TOP 10 [l].[id] FROM [dbo].[lot] l WITH (NOLOCK) WHERE l.id = ?", s); }
+  @PostMapping("/c") public void c(int s) { jdbc.update("select top (5) * from [Stock Item] order by id"); } }`,
+      },
+      { 'schema.sql': 'create table lot(id int, status varchar(9)); create table "stock item"(id int);' },
+    );
+    const map = mapOf(r);
+    assert.deepEqual(
+      r.issues.filter((i) => i.k === 'sql').map((i) => i.m),
+      [],
+    );
+    assert.deepEqual(
+      ['a', 'b', 'c'].map((x) => map.operations(`POST /${x}`)),
+      [['U lot'], ['R lot'], ['R stock item']],
+    );
+    assert.deepEqual(
+      map.updates('POST /a').map((u) => u.column),
+      ['lot.status'],
     );
   });
 });

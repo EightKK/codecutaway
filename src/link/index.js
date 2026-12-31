@@ -205,12 +205,14 @@ async function loadPython(cx) {
 
 /** 画面の文言と GWT を解析し、テーブルの操作を記録する処理を用意する。 */
 async function prepareLinks(cx) {
-  const { edges, nIdx, node, issue, tick, guard, orm, J, GH, mNode, addVirtual, J2, tables, L } = cx;
+  const { edges, nIdx, node, issue, tick, guard, orm, J, GH, mNode, addVirtual, J2, tables, mkTable, L } = cx;
 
   const msg = messages(cx.files);
   const GW = GH
     ? guard('GWT', null, () =>
         analyzeGwt({
+          tables,
+          mkTable,
           J,
           orm,
           files: cx.files,

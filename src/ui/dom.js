@@ -45,6 +45,27 @@ export const add = (e, kids) => {
     }
   }
 };
+/**
+ * 左側の一覧を作り直した後に、スクロールの位置を戻す。位置は q.ly に保存する。
+ * 選択中の行（.on）が表示範囲の外にある場合だけ、行が見える位置までスクロールする。
+ */
+export function keepScroll(ls, q) {
+  ls.scrollTop = q.ly || 0;
+  const on = ls.querySelector('.on');
+  if (on) {
+    const a = ls.getBoundingClientRect();
+    const b = on.getBoundingClientRect();
+    if (b.bottom <= a.top || b.top >= a.bottom) {
+      ls.scrollTop += (b.top + b.bottom - a.top - a.bottom) / 2;
+    } else {
+      ls.scrollTop += Math.min(0, b.top - a.top) + Math.max(0, b.bottom - a.bottom);
+    }
+  }
+  q.ly = ls.scrollTop;
+  ls.addEventListener('scroll', () => {
+    q.ly = ls.scrollTop;
+  });
+}
 export const num = (n) => n.toLocaleString('ja-JP');
 export const app = $('app');
 

@@ -475,6 +475,21 @@ function stepBranch(mx, op, pc, at) {
     mx.len = 3;
     mx.dead = true;
     mx.term = { g: t };
+  } else if (op === 168) {
+    // 古いコンパイラーの finally（jsr）。処理の後に戻るため、次の命令も続けて処理する
+    const t = pc + i2(at);
+    mx.S.push(U);
+    if (t > pc) {
+      snap(t);
+    } else {
+      back(t);
+    }
+    mx.S.pop();
+    mx.len = 3;
+  } else if (op === 169) {
+    mx.len = 2;
+    mx.dead = true;
+    mx.term = { sw: 1 };
   } else if (op === 170 || op === 171) {
     const sx = pop();
     let q = at;

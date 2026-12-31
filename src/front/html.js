@@ -1,4 +1,6 @@
 // HTML・JSP・Thymeleaf と、モジュールを使わない JavaScript（jQuery・Ajax など）の解析。
+import { fromFtl, isFtl } from './web-ftl.js';
+import { flatten, prefixes } from './web-nested.js';
 
 const ENTITY = {
   copy: '©',
@@ -65,6 +67,7 @@ export function messages(files) {
 
 /** タグの一覧にする。スクリプトレットと式は、位置を保ったまま置き換える。 */
 export function scanHtml(src, ctx = {}) {
+  src = prefixes(isFtl(src) ? fromFtl(src, ctx) : src);
   const vars = new Map();
   const inc = [];
   const scr = [];
@@ -105,18 +108,12 @@ export function scanHtml(src, ctx = {}) {
       blk.push({ b, l });
       return `\u0004${blk.length - 1}\u0005${keepNl(z)}`;
     });
-  // 属性値の中のタグ（値の出力）は、値の決まらない文字列にする
-  s = s.replace(
-    /<(s:property|bean:write|c:out|s:text|jsp:getProperty)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\/>/g,
-    (z, t, a, i, all) => {
-      const q = all.slice(Math.max(0, i - 400), i);
-      const k = q.lastIndexOf('<');
-      return k >= 0 && /=\s*(["'])[^"'>]*$/.test(q.slice(k)) && !/>/.test(q.slice(k))
-        ? `{${(/(?:value|property|name)\s*=\s*["']([^"']+)["']/.exec(a)?.[1] || 'x').replace(/["'<>{}#]/g, '')}}` +
-            keepNl(z)
-        : z;
-    },
-  );
+  // ほかのタグ・属性値・スクリプトの中のタグは、値・文字列にする
+  const alts = new Map();
+  s = flatten(s, (l) => {
+    alts.set(`alt__${alts.size}`, l);
+    return `{@alt__${alts.size - 1}}`;
+  });
   // c:set・s:set の変数。複数の値があるときは、すべての値を候補とする
   const sets = new Map();
   for (const m of s.matchAll(/<(?:c|s):set\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/g)) {
@@ -135,7 +132,6 @@ export function scanHtml(src, ctx = {}) {
       (sets.get(n) || sets.set(n, new Set()).get(n)).add(v.replace(/^\$\{[^}]*\}/, ''));
     }
   }
-  const alts = new Map();
   for (const [n, l] of sets) {
     if (l.size === 1) {
       vars.set(n, [...l][0]);
@@ -319,9 +315,16 @@ export function scanHtml(src, ctx = {}) {
 function tagFiles(src) {
   const dirs = new Map();
   const attrs = [];
+  // FreeMarker の <#import> で読み込むファイル。[接頭辞, ファイル, 行]
+  const macros = [];
   const at = (z, n) => new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)`).exec(z)?.[1];
-  for (const [z, k] of src.matchAll(/<%@\s*(taglib|attribute)\b[^%]*%>|<jsp:directive\.(?:attribute)\b[^>]*>/g)) {
+  for (const m of src.matchAll(/<%@\s*(taglib|attribute)\b[^%]*%>|<jsp:directive\.(?:attribute)\b[^>]*>/g)) {
+    const [z, k] = m;
     if (k === 'taglib') {
+      const p = at(z, 'prefix');
+      if (p?.startsWith('ftl.')) {
+        macros.push({ prefix: p.slice(4), p: at(z, 'file'), l: lineAt(src, m.index) });
+      }
       const d = at(z, 'tagdir');
       if (d) {
         dirs.set(at(z, 'prefix'), d);
@@ -333,7 +336,7 @@ function tagFiles(src) {
   for (const [, p, d] of src.matchAll(/xmlns:(\w+)\s*=\s*["']urn:jsptagdir:([^"']+)/g)) {
     dirs.set(p, d);
   }
-  return { dirs, attrs };
+  return { dirs, attrs, macros };
 }
 
 /** スクリプトレットの中で、開始と終了の対応が完結していない条件と繰り返し。x は終了、t は開始する処理の文。 */
@@ -372,6 +375,7 @@ function blocks(c) {
 
 /** 終了タグを省略できる要素と、対象の範囲。 */
 const AUTO = [
+  [/^(body|frameset)$/, /^head$/, /^html$/],
   [/^li$/, /^li$/, /^(ul|ol|menu)$/],
   [/^tr$/, /^(tr|td|th)$/, /^(table|thead|tbody|tfoot)$/],
   [/^(td|th)$/, /^(td|th)$/, /^(tr|table)$/],
