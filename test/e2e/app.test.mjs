@@ -353,6 +353,50 @@ const save = () => fetch('/api/items', { method: 'POST', body: JSON.stringify(fo
     await p.close();
   });
 
+  it('画面イメージで、側面のメニューと本文を横に並べ、ダイアログを閉じて表示する', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'package.json': '{"dependencies":{"vue":"3","vuetify":"3"}}',
+          pages: {
+            'Lot.vue': `<script setup>
+import { ref } from 'vue'
+const drawer = ref(true)
+const target = ref(null)
+const show = async () => { target.value = await (await fetch('/api/lot')).json() }
+</script>
+<template><v-app><v-navigation-drawer v-model="drawer" width="200" color="#102F48"><v-list><v-list-item title="ロット一覧" /></v-list></v-navigation-drawer>
+<v-app-bar><v-app-bar-nav-icon @click="drawer = !drawer" /><v-toolbar-title class="d-none d-md-block">生産管理システム</v-toolbar-title></v-app-bar>
+<v-main><h1>ロット</h1><v-text-field label="ロット番号" variant="outlined" /></v-main>
+<v-dialog :model-value="target !== null"><p class="ask">破棄しますか。</p></v-dialog></v-app></template>`,
+          },
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    await p.click('.side .list button');
+    const frame = p.frameLocator('.scf');
+    const box = (s) =>
+      frame.locator(s).evaluate((e) => {
+        const { x, y, width } = e.getBoundingClientRect();
+        return { x, y, width };
+      });
+    const main = await box('h1');
+    assert.equal((await box('.v-navigation-drawer')).width, 200);
+    assert.ok(main.x >= 200 && main.y < 200, JSON.stringify(main));
+    assert.equal(await frame.locator('.v-toolbar-title').isVisible(), true);
+    assert.ok((await box('.v-app-bar-nav-icon, .v-app-bar .v-btn')).width > 0);
+    assert.equal(await frame.locator('.ask').count(), 0);
+
+    // 閉じているダイアログは、一覧から開く
+    await p.click('.detail summary >> text=/^ダイアログ・メニュー/');
+    await p.check('.detail .scs input');
+    assert.equal(await frame.locator('.ask').innerText(), '破棄しますか。');
+    await p.close();
+  });
+
   it('ネットワーク図を業務ごとに分け、共通部品を除き、業務間の依存を表示する', async () => {
     const files = { web: { src: { lib: {} } }, server: { src: {} } };
     files.web.src.lib['http.js'] = 'export function http() {\n  return 1\n}\n';

@@ -94,8 +94,11 @@ export function truth(v) {
   if (v instanceof Maybe) {
     return { v: v.v, sure: false };
   }
-  return { v: !!v, sure: true };
+  // 後から設定する API の応答は、最初は空のため、結果を推定とする
+  return { v: !!v, sure: !isLate(v) };
 }
+/** API の応答を設定した、オブジェクトまたは一覧か。 */
+export const isLate = (v) => (v instanceof Obj || Array.isArray(v)) && fromApi(v);
 
 /** 初期値として何も入っていない値か。後から代入する値を探す対象になる。 */
 export function isEmpty(v, d = 0) {

@@ -1,7 +1,7 @@
 // 画面の再現。解析した要素の木から、別の文書（iframe）の中に画面を作る。
 import { originInfo, shown, textOf, tidy } from './screen-data.js';
 import { libElement } from './screen-lib.js';
-import { addStyle, themeOf, utility } from './screen-style.js';
+import { addStyle, responsive, themeOf, utility } from './screen-style.js';
 import { G } from './model.js';
 import base from './screen.css';
 import gwt from './screen-gwt.css';
@@ -304,12 +304,17 @@ export function drawScreen(doc, sc, st) {
   // プロジェクトのスタイルが同じ名前のクラスを定義している場合は、そのスタイルを優先する
   const own0 = [...screens.css.map((c) => c.t), ...screens.styles.flatMap((s) => s.l.map((x) => x.text))].join('\n');
   const defined = (c) => new RegExp(`\\.${c.replace(/[^\w-]/g, '\\$&')}(?![\\w-])`).test(own0);
-  const util = (sc.web ? [] : [...used].filter((c) => !defined(c)))
-    .map((c) => [c, utility(c, theme.names)])
-    .filter(([, v]) => v);
+  const names = sc.web ? [] : [...used].filter((c) => !defined(c));
+  const rule = (c, v) => (v ? `.${CSS.escape(c)}{${v.replace(/(?=;|$)/g, ' !important')}}` : '');
+  const wide = names
+    .map((c) => [c, responsive(c)])
+    .filter(([, v]) => v)
+    .sort((a, b) => a[1].min - b[1].min);
   addStyle(
     doc,
-    `@layer util{${util.map(([c, v]) => `.${CSS.escape(c)}{${v.replace(/(?=;|$)/g, ' !important')}}`).join('')}}`,
+    `@layer util{${names.map((c) => rule(c, utility(c, theme.names))).join('')}${wide
+      .map(([c, v]) => `@media (min-width:${v.min}px){${rule(c, v.css)}}`)
+      .join('')}}`,
   );
   const page = new Set(sc.css || []);
   const own = new Set(Object.values(G.r.screens.list).flatMap((x) => x.css || []));

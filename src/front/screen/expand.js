@@ -13,6 +13,12 @@ const HTML =
 /** v-model を持つが、値を入力する欄ではない部品。 */
 const FRAME =
   /(dialog|modal|menu|tabs?|tab-?view|window|drawer|snackbar|toast|sheet|overlay|popover|popup|expansion-?panels?|accordion|collapse|pagination|paginator|stepper|carousel|data-?table|tooltip|bottom-?navigation)$/i;
+/** 普段は閉じている、ライブラリーの部品。 */
+const OVERLAY =
+  /(^|-)(dialog|modal|menu|snackbar|toast|bottom-sheet|popover|popconfirm|overlay|popup)$|^(el|a|n|p)-drawer$/;
+/** ライブラリーを使用しないダイアログの、クラス名。 */
+const MODAL = /(^|[\s_-])(modal|dialog|overlay|backdrop|popup)(?![a-z])/i;
+const kebab = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 const DEPTH = 40;
 
 /** 入力欄の数。 */
@@ -24,6 +30,20 @@ const inputsIn = (l) =>
         : c,
     0,
   );
+
+/** ダイアログだけを表示する内容か。 */
+const isModal = (l) => {
+  const o = l.filter((n) => typeof n !== 'string' || n.trim());
+  return (
+    o.length > 0 &&
+    o.every(
+      (n) =>
+        n.n &&
+        !n.lib &&
+        (/dialog$/.test(n.a?.role) || n.n === 'dialog' || MODAL.test(typeof n.c === 'string' ? n.c : '')),
+    )
+  );
+};
 
 /** 実行時に決まる値（API の応答の項目など）を含むか。 */
 const hasValue = (l) => JSON.stringify(l).includes('"o":[');
@@ -239,8 +259,14 @@ export function expander(cx, x) {
       return element(c, env);
     }
     const w = branch(chain, cond.exp?.content || 'それ以外', r.v && !chain.v, c.loc.start.line, env);
-    chain.v ||= r.v;
     const l = element(c, env);
+    // 開閉の状態が実行時に決まるダイアログは、最初は閉じて表示する
+    if (r.v && !r.sure && isModal(l)) {
+      const g = x.chains[w[0]];
+      g.d = g.d === w[1] ? -1 : g.d;
+      return mark(l, w);
+    }
+    chain.v ||= r.v;
     prefer(chain, w[1], r, l);
     return mark(l, w);
   }
@@ -601,8 +627,10 @@ export function expander(cx, x) {
     const txt = a.get('$text');
     a.delete('$text');
     const at0 = {};
+    const closed = lib && OVERLAY.test(kebab(tag));
     for (const [k, v] of a) {
-      const p = pack(v);
+      // 開閉の状態が実行時に決まる場合は、最初は閉じて表示する
+      const p = closed && /^(model-?value|visible)$/i.test(k) && !truth(v).sure ? false : pack(v);
       if (p !== undefined && (lib || !/^(key|ref|slot|to)$/.test(k) || (k === 'to' && lib))) {
         at0[camel(k)] = p;
       }

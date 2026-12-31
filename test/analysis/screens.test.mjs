@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { ROOT, analyzeFiles, analyzeFolder } from '../analyze.mjs';
-import { outline, screen } from '../screens.mjs';
+import { elements, outline, screen } from '../screens.mjs';
 import { Values } from '../../src/value/index.js';
 
 const files = (o) => Object.entries(o).map(([p, text]) => ({ path: p, text }));
@@ -136,6 +136,73 @@ axios.get('/api/item').then((r) => { item.value = r.data })
     assert.ok(
       l.some((x) => /^label \[それ以外：?/.test(x)),
       l.join('\n'),
+    );
+  });
+
+  it('開閉の状態が実行時に決まるダイアログは、閉じて表示する', async () => {
+    const r = await analyzeFiles(
+      files({
+        ...VUE,
+        'src/leave.ts': `import { shallowRef } from 'vue'
+const KEY = Symbol.for('app.leave')
+const state = ((globalThis as any)[KEY] as any) ?? ((globalThis as any)[KEY] = { request: shallowRef(null) })
+export const useLeave = () => ({ request: state.request })
+`,
+        'src/LeaveDialog.vue': `<script setup lang="ts">
+import { computed } from 'vue'
+import { useLeave } from './leave'
+const { request } = useLeave()
+const open = computed({ get: () => request.value != null, set: () => {} })
+</script>
+<template><v-dialog v-model="open"><p>入力中の内容を破棄しますか。</p></v-dialog></template>
+`,
+        'src/pages/Lots.vue': `<script setup lang="ts">
+import { ref } from 'vue'
+import axios from 'axios'
+import LeaveDialog from '../LeaveDialog.vue'
+const target = ref(null)
+const detail = ref(null)
+const show = async () => { target.value = (await axios.get('/api/lot')).data }
+const more = async () => { detail.value = (await axios.get('/api/lot')).data }
+</script>
+<template><main><h1>ロット</h1>
+<v-dialog :model-value="!!target"><p>{{ target.lotNo }}</p></v-dialog>
+<v-dialog :model-value="target !== null"><p>確認</p></v-dialog>
+<div v-if="detail" class="modal-overlay"><p>{{ detail.lotNo }}</p></div>
+<section v-if="detail"><p>{{ detail.itemName }}</p></section>
+<LeaveDialog /></main></template>
+`,
+      }),
+    );
+    const sc = screen(r, 'Lots.vue');
+    assert.deepEqual(
+      elements(sc).flatMap((n) => (n.n === 'v-dialog' ? [n.a.modelValue] : [])),
+      [false, false, false],
+    );
+    const l = outline(sc);
+    assert.ok(l.includes(' div [detail：非表示]'), l.join('\n'));
+    assert.ok(l.includes(' section [detail]'), l.join('\n'));
+  });
+
+  it('画面の幅の判定（Vuetify の useDisplay）は、PC の幅とする', async () => {
+    const r = await analyzeFiles(
+      files({
+        ...VUE,
+        'src/pages/Wide.vue': `<script setup>
+import { ref } from 'vue'
+import { useDisplay } from 'vuetify'
+const { mobile, mdAndUp } = useDisplay()
+const drawer = ref(!mobile.value)
+</script>
+<template><v-navigation-drawer v-model="drawer"><p>メニュー</p></v-navigation-drawer><b v-if="mdAndUp">広い</b><i v-if="$vuetify.display.xs">狭い</i></template>
+`,
+      }),
+    );
+    const l = elements(screen(r, 'Wide.vue'));
+    assert.equal(l[0].a.modelValue, true);
+    assert.deepEqual(
+      l.map((n) => n.n),
+      ['v-navigation-drawer', 'p', 'b'],
     );
   });
 

@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { SK } from '../common.js';
 import { assignIndex } from './assigns.js';
 import { arrayCall, elemOf, objectCall, stringCall } from './builtins.js';
-import { vueCall } from './vue-calls.js';
+import { display, vueCall } from './vue-calls.js';
 import {
   Fn,
   Lazy,
@@ -15,6 +15,7 @@ import {
   concat,
   fromApi,
   isEmpty,
+  isLate,
   originsOf,
   other,
   plain,
@@ -33,6 +34,9 @@ export class Frame {
 }
 
 const RESERVED = { undefined, NaN, Infinity };
+/** ブラウザーが値を設定する、window の項目。そのほかの項目は、アプリが設定するまで値がない。 */
+const WINDOW =
+  /^(location|navigator|document|screen|history|localStorage|sessionStorage|crypto|performance|matchMedia|(inner|outer)(Width|Height)|(scroll|page)[XY]|devicePixelRatio|origin|name|parent|top|opener|visualViewport|Intl|Date|Math|JSON)$/;
 
 export function evaluator(cx) {
   const { ck, isFn, symAt, fnId, callsTo } = cx;
@@ -401,6 +405,9 @@ export function evaluator(cx) {
     if ([a, b].some((v) => v instanceof Unk || v instanceof Mix || v instanceof Maybe)) {
       return new Maybe(false, [...originsOf(a), ...originsOf(b)]);
     }
+    if ([a, b].some(isLate)) {
+      return new Maybe((a ?? null) === (b ?? null), [...originsOf(a), ...originsOf(b)]);
+    }
     return (a ?? null) === (b ?? null);
   }
 
@@ -467,7 +474,7 @@ export function evaluator(cx) {
       case SK.PropertyAccessExpression:
         return access(n, f);
       case SK.ElementAccessExpression:
-        return element(ev(n.expression, f), plainRef(ev(n.argumentExpression, f)));
+        return isGlobal(n.expression) ? undefined : element(ev(n.expression, f), plainRef(ev(n.argumentExpression, f)));
       case SK.ConditionalExpression: {
         const c = truth(ev(n.condition, f));
         return ev(c.v ? n.whenTrue : n.whenFalse, f);
@@ -520,6 +527,9 @@ export function evaluator(cx) {
       }
       if (n.text === '$route') {
         return x.route;
+      }
+      if (n.text === '$vuetify') {
+        return new Obj([['display', display()]]);
       }
       if (n.text === '$props') {
         return inst.props;
@@ -574,12 +584,23 @@ export function evaluator(cx) {
       const d = symAt(n.name)?.valueDeclaration;
       return d ? declValue(d, f) : other(n.getText());
     }
+    if (isGlobal(n.expression) && !WINDOW.test(n.name.text)) {
+      return undefined;
+    }
     const v = ev(n.expression, f);
     const r = prop(v, n.name.text);
     if (r === undefined && v instanceof Obj && v.rest) {
       return prop(v.rest, n.name.text);
     }
     return r;
+  }
+
+  /** window・globalThis を表す式か。 */
+  function isGlobal(n) {
+    while (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n)) {
+      n = n.expression;
+    }
+    return ts.isIdentifier(n) && /^(globalThis|window)$/.test(n.text);
   }
 
   function element(v, k) {
@@ -597,6 +618,9 @@ export function evaluator(cx) {
 
   function binary(n, f) {
     const op = n.operatorToken.kind;
+    if (op === SK.EqualsToken) {
+      return ev(n.right, f);
+    }
     const a = plainRef(ev(n.left, f));
     if (op === SK.AmpersandAmpersandToken || op === SK.BarBarToken) {
       const c = truth(a);
@@ -611,7 +635,7 @@ export function evaluator(cx) {
       const r = truth(b);
       return r.sure && typeof b === 'boolean' ? new Maybe(r.v, originsOf(a)) : b;
     }
-    if (op === SK.QuestionQuestionToken) {
+    if (op === SK.QuestionQuestionToken || op === SK.QuestionQuestionEqualsToken) {
       return a === null || a === undefined ? ev(n.right, f) : a;
     }
     const b = plainRef(ev(n.right, f));

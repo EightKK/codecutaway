@@ -92,6 +92,8 @@ export function vueCall(x, n, f) {
       return { v: inst ? x.slotsOf(inst) : new Obj() };
     case 'useAttrs':
       return { v: new Obj() };
+    case 'useDisplay':
+      return { v: display() };
     case 'useRoute':
       return { v: x.route };
     case 'useI18n':
@@ -122,6 +124,16 @@ export function vueCall(x, n, f) {
       return null;
   }
 }
+
+/** 画面の幅の判定（Vuetify）。PC の幅で表示するものとする。 */
+export const display = () =>
+  new Obj([
+    ...['mobile', 'xs', 'sm', 'md', 'xl', 'xxl', 'smAndDown', 'mdAndDown', 'xlAndUp'].map((k) => [k, false]),
+    ...['lg', 'smAndUp', 'mdAndUp', 'lgAndUp', 'lgAndDown', 'xlAndDown'].map((k) => [k, true]),
+    ['name', 'lg'],
+    ['width', 1280],
+    ['height', 800],
+  ]);
 
 /** ref。初期値が空の場合は、後から代入する API の応答などを値とする。 */
 function state(x, init) {
