@@ -245,3 +245,142 @@ export class Force {
     return c;
   }
 }
+
+const AREA_GAP = 40; // 領域の間隔
+const AREA_PAD = 26; // 領域の外周と要素の間隔
+
+/** 領域ごとに要素を配置し、領域どうしが重ならないように並べる。groups の番号が同じ要素を、1つの領域に置く。 */
+export class AreaForce {
+  constructor(n, edges, groups) {
+    this.n = n;
+    this.groups = groups;
+    this.x = new Float64Array(n);
+    this.y = new Float64Array(n);
+    this.degree = new Int32Array(n);
+    this.fixed = -1;
+    this.packed = false;
+    const local = new Int32Array(n);
+    const ids = new Map();
+    groups.forEach((g, i) => {
+      const l = ids.get(g) || ids.set(g, []).get(g);
+      local[i] = l.length;
+      l.push(i);
+    });
+    const inside = new Map([...ids.keys()].map((g) => [g, []]));
+    const between = new Map();
+    for (const [s, t] of edges) {
+      this.degree[s]++;
+      this.degree[t]++;
+      const [a, b] = [groups[s], groups[t]];
+      if (a === b) {
+        inside.get(a).push([local[s], local[t]]);
+      } else {
+        const k = a < b ? `${a} ${b}` : `${b} ${a}`;
+        between.set(k, (between.get(k) || 0) + 1);
+      }
+    }
+    // 要素の多い領域を中央に置いた状態から始める。結果は毎回同じになる。
+    this.areas = [...ids]
+      .sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
+      .map(([g, l], k) => {
+        const r = 260 * Math.sqrt(k);
+        const a = k * Math.PI * (3 - Math.sqrt(5));
+        const force = new Force(
+          l.length,
+          inside.get(g),
+          l.map(() => 0),
+        );
+        return { g, ids: l, force, x: r * Math.cos(a), y: r * Math.sin(a), r: 0 };
+      });
+    const most = Math.max(1, ...between.values());
+    this.links = this.areas.flatMap((a, i) =>
+      this.areas.slice(0, i).map((b) => {
+        const c = between.get(a.g < b.g ? `${a.g} ${b.g}` : `${b.g} ${a.g}`) || 0;
+        return [a, b, Math.sqrt(c / most)];
+      }),
+    );
+    this.local = local;
+    this.spread();
+  }
+
+  get alpha() {
+    return Math.max(0, ...this.areas.map((a) => a.force.alpha));
+  }
+
+  /** 移動中の要素がある領域だけを、再び計算する。 */
+  set alpha(v) {
+    if (this.fixed >= 0) {
+      this.areaOf(this.fixed).force.alpha = v;
+    }
+  }
+
+  get done() {
+    return this.packed && this.areas.every((a) => a.force.done);
+  }
+
+  areaOf(i) {
+    return this.areas.find((a) => a.g === this.groups[i]);
+  }
+
+  tick() {
+    for (const a of this.areas) {
+      const own = this.fixed >= 0 && this.groups[this.fixed] === a.g;
+      a.force.fixed = own ? this.local[this.fixed] : -1;
+      if (own) {
+        a.force.x[a.force.fixed] = this.x[this.fixed] - a.x;
+        a.force.y[a.force.fixed] = this.y[this.fixed] - a.y;
+      }
+      if (!a.force.done) {
+        a.force.tick();
+      }
+    }
+    this.spread();
+  }
+
+  /** 領域の大きさと位置を求め、要素の位置に反映する。 */
+  spread() {
+    for (const a of this.areas) {
+      const { x, y, n } = a.force;
+      let r = 0;
+      for (let i = 0; i < n; i++) {
+        r = Math.max(r, Math.hypot(x[i], y[i]));
+      }
+      a.r = r + AREA_PAD;
+    }
+    if (!this.packed) {
+      const last = this.areas.every((a) => a.force.done);
+      for (let i = 0; i < (last ? 400 : 4); i++) {
+        this.pack(last ? 0 : 0.06);
+      }
+      this.packed = last;
+    }
+    for (const a of this.areas) {
+      a.ids.forEach((i, k) => {
+        this.x[i] = a.x + a.force.x[k];
+        this.y[i] = a.y + a.force.y[k];
+      });
+    }
+  }
+
+  /** 関係の多い領域を近付け、重なる領域を離す。k が 0 の場合は、重なりの解消だけを行う。 */
+  pack(k) {
+    for (const [a, b, w] of this.links) {
+      const dx = b.x - a.x || 0.1;
+      const dy = b.y - a.y || 0.1;
+      const d = Math.hypot(dx, dy);
+      const over = d - (a.r + b.r + AREA_GAP);
+      const f = (over < 0 ? over * 0.5 : over * w * k * 0.5) / d;
+      const m = a.r * a.r + b.r * b.r;
+      const pa = (2 * b.r * b.r) / m;
+      a.x += dx * f * pa;
+      a.y += dy * f * pa;
+      b.x -= dx * f * (2 - pa);
+      b.y -= dy * f * (2 - pa);
+    }
+    for (const a of k ? this.areas : []) {
+      // 横長の画面に合わせて、縦方向を強く中央に寄せる
+      a.x *= 1 - k * 0.12;
+      a.y *= 1 - k * 0.3;
+    }
+  }
+}

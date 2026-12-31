@@ -24,6 +24,14 @@
   --k-view: #0369a1;
   --k-oth: #64748b;
   --k-test: #9d3b6a;
+  --a-1: #257de0;
+  --a-2: #f47230;
+  --a-3: #00b894;
+  --a-4: #f2a600;
+  --a-5: #ee7fac;
+  --a-6: #008a17;
+  --a-7: #6a4ce2;
+  --a-8: #ec4647;
   --b0: #cce3fd;
   --b1: #84b9f3;
   --b2: #338ced;
@@ -60,6 +68,14 @@
     --k-view: #62bdf0;
     --k-oth: #97a6b6;
     --k-test: #ec92bd;
+    --a-1: #338ced;
+    --a-2: #e76624;
+    --a-3: #00a888;
+    --a-4: #d28e05;
+    --a-5: #e24d8b;
+    --a-6: #0aac23;
+    --a-7: #9887ef;
+    --a-8: #eb6263;
     --b0: #0e3d7e;
     --b1: #1b64be;
     --b2: #338ced;
@@ -3032,19 +3048,98 @@ dialog.lic pre {
   font-size: 13px;
   margin: 0 0 6px;
 }
-.dep .cyc {
-  padding: 8px 10px;
-  margin-bottom: 8px;
-}
-.dep .cyc .ch {
+.dep .ch {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 4px;
+}
+.dep .ch h3 {
+  margin: 0;
+}
+.dep .cyc {
+  padding: 8px 10px;
+  margin-bottom: 8px;
 }
 .lg .cyl {
   background: var(--bad);
   height: 3px;
   vertical-align: 3px;
   border: 0;
+}
+
+/* 業務間の依存 */
+.axw {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ax {
+  border-collapse: separate;
+  border-spacing: 2px;
+  margin: 0 12px 12px;
+}
+.ax th {
+  font-weight: 400;
+  color: var(--tx2);
+  white-space: nowrap;
+}
+.ax th.on {
+  color: var(--tx);
+  font-weight: 700;
+}
+.ax thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0 4px;
+  background: var(--bg);
+  vertical-align: bottom;
+}
+.ax thead span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.ax .cn,
+.ax tbody th {
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  text-align: right;
+  padding-right: 8px;
+}
+.ax .cn {
+  z-index: 2;
+  font-size: 12px;
+}
+.ax td {
+  min-width: 40px;
+  height: 26px;
+  padding: 0;
+  background: var(--pane);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ax td.own {
+  background: var(--line2);
+  color: var(--tx2);
+  font-size: 12px;
+}
+.ax td button {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0 4px;
+}
+.ax .b2,
+.ax .b3,
+.ax .b4 {
+  color: var(--bl);
+}
+.ax td.back button {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+.ax td button[aria-pressed='true'] {
+  outline: 2px solid var(--bd);
+  outline-offset: 1px;
 }

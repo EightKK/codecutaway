@@ -1,4 +1,5 @@
 // クラス・ファイルの間の依存関係。依存関係図とネットワーク図で使用する。
+import { COMMON, areasOf } from './areas.js';
 import { FLOW, base, jp, kd } from './kinds.js';
 import { components } from './layers.js';
 import { G, S } from './model.js';
@@ -86,6 +87,7 @@ export function depModel() {
     return n.f ? fileOf(n.f, 1).id : null;
   };
   const edges = new Map();
+  const writes = new Map();
   const link = (s, t, k, c = 1) => {
     if (!s || !t || s === t) {
       return;
@@ -109,7 +111,11 @@ export function depModel() {
         }
       }
     } else if (s.k !== 'api') {
-      link(unitOf(e.s), unitOf(e.t), /^(table|view)$/.test(t.k) ? 'db' : 'call');
+      const from = unitOf(e.s);
+      link(from, unitOf(e.t), /^(table|view)$/.test(t.k) ? 'db' : 'call');
+      if (from && t.k === 'table' && /[CUD]/.test(e.op || '')) {
+        (writes.get(t.id) || writes.set(t.id, []).get(t.id)).push(from);
+      }
     }
   }
   for (const n of G.r.nodes) {
@@ -136,8 +142,48 @@ export function depModel() {
     u.g = groupOf(u);
     u.path = u.dir.join('/');
   }
-  return (G.dep = { units, edges: [...edges.values()], unitOf, old: !G.r.deps });
+  return (G.dep = { units, edges: [...edges.values()], writes, unitOf, old: !G.r.deps });
 }
+
+/** 業務・機能の分類。names が空の場合は、フォルダの構成から業務を判定できない。 */
+export function areaModel() {
+  if (!G.area) {
+    const { units, edges, writes } = depModel();
+    G.area = areasOf(units, edges, writes);
+    // 複数の業務が更新するテーブル。[テーブル, [業務, 更新する要素の一覧][]] の一覧
+    G.area.shared = [...writes]
+      .map(([t, ids]) => [
+        t,
+        [...groupBy(new Set(ids), (id) => G.area.of.get(id))].filter(([a]) => G.area.names.includes(a)),
+      ])
+      .filter(([, l]) => l.length > 1)
+      .sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
+    G.area.shared.forEach(([, l]) => l.sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)));
+  }
+  return G.area;
+}
+const groupBy = (list, key) => {
+  const m = new Map();
+  for (const x of list) {
+    (m.get(key(x)) || m.set(key(x), []).get(key(x))).push(x);
+  }
+  return m;
+};
+/** 業務の間の依存。「依存元\n依存先」ごとの、クラス・ファイル・テーブルの組。共通部品と、分類できない要素は含めない。 */
+export function areaPairs(kinds) {
+  const { of, names } = areaModel();
+  const on = new Set(names);
+  return groupBy(
+    edgesOf(kinds, (id) => on.has(of.get(id))),
+    (e) => `${of.get(e.s)}\n${of.get(e.t)}`,
+  );
+}
+/** 業務の色。要素が多い順に割り当て、9番目以降は同じ色にする。 */
+export const areaColor = (a) => {
+  const i = a === COMMON ? -1 : areaModel().names.indexOf(a);
+  return i >= 0 && i < 8 ? `--a-${i + 1}` : '--k-oth';
+};
+
 const gid = (id) => G.gid.get(id) || id;
 
 /** 構造図で表示できる要素の ID。型だけのファイルなど、呼び出しがない要素は null。 */
@@ -289,10 +335,12 @@ export function depState() {
       kinds: new Set(KINDS.map(([k]) => k)),
       tb: true,
       alone: false,
-      gather: false,
+      common: false,
+      by: 'area',
       deep: false,
       sel: null,
     };
+    S.area = { kinds: new Set(KINDS.map(([k]) => k)), sel: null };
   }
   return S;
 }

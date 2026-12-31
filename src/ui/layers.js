@@ -54,8 +54,8 @@ export function components(n, edges) {
   return comp;
 }
 
-/** 循環の中で、逆向きの接続が少なくなる順序を求める。 */
-function orderCycle(ids, edges) {
+/** 逆向きの接続が少なくなる順序を求める。edges は [接続元, 接続先, 重み] の一覧。 */
+export function orderCycle(ids, edges) {
   const left = new Set(ids);
   const head = [];
   const tail = [];
