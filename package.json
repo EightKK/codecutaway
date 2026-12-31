@@ -1,6 +1,6 @@
 {
   "name": "codecutaway",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Web アプリのソースコードを解析し、画面から API・Java・テーブルまでのつながりをメソッド単位で閲覧できる、単一の HTML ファイルのツール",
   "keywords": [
     "code-map",
