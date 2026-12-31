@@ -1,6 +1,7 @@
 // PostgreSQL の DDL の解析。テーブル・ビュー・関数の定義を求める。
 import { ddlToPg, plBlock, splitDialect } from './dialect.js';
 import { lineage, updatable, verKey } from './lineage.js';
+import { isMssql, splitMssql } from './mssql.js';
 import { collect, names, parse, raw, regexRefs, splitSql } from './parse.js';
 
 export function analyzeDdl(files) {
@@ -16,13 +17,13 @@ export function analyzeDdl(files) {
   const get = (r) => tables.get(r.relname);
   for (const f of files) {
     if (
-      !/\b(create\s+(or\s+replace\s+)?((no\s+)?force\s+|(non)?editionable\s+|global\s+temporary\s+|column\s+)*(table|view|materialized|function|unlogged|trigger|procedure|package)|alter\s+table|comment\s+on|label\s+on)\b/i.test(
+      !/\b(create\s+(or\s+replace\s+)?((no\s+)?force\s+|(non)?editionable\s+|global\s+temporary\s+|column\s+)*(table|view|materialized|function|unlogged|trigger|procedure|package)|alter\s+table|comment\s+on|label\s+on|sp_(add|update)extendedproperty)\b/i.test(
         f.text,
       )
     ) {
       continue;
     }
-    const own = splitDialect(f.text);
+    const own = isMssql(f.text) ? splitMssql(f.text) : splitDialect(f.text);
     // 文末の「;」がない DDL は、行頭の命令で分ける
     const cutUp = (l) =>
       l.flatMap((st) => {
@@ -52,7 +53,19 @@ export function analyzeDdl(files) {
         st.line += z.split('\n').length - 1;
         return '';
       });
-      if (!isDdl.test(st.text) || /^create\s+(role|policy|extension|schema)/i.test(st.text)) {
+      if ((!st.pg && !isDdl.test(st.text)) || /^create\s+(role|policy|extension|schema)/i.test(st.text)) {
+        continue;
+      }
+      if (st.pg) {
+        try {
+          for (const q of st.pg) {
+            for (const s of raw(q).stmts || []) {
+              ddl(s.stmt, f.path, st);
+            }
+          }
+        } catch (e) {
+          errors.push({ f: f.path, l: st.line, m: String(e.message || e).slice(0, 160) });
+        }
         continue;
       }
       let ast;

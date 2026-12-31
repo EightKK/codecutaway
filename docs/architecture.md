@@ -10,20 +10,20 @@
 
 ## フォルダ
 
-| フォルダ      | 内容                                                                                        |
-| ------------- | ------------------------------------------------------------------------------------------- |
-| `src/java/`   | クラスファイルとソースの解析、Spring・Struts・GWT などの入口、jOOQ・MyBatis・JPA などの操作 |
-| `src/front/`  | Vue・TypeScript・HTML・JSP の解析、サーバー側の TypeScript（Drizzle・Prisma）               |
-| `src/python/` | Python の解析、SQLAlchemy・Django・pandas などの操作                                        |
-| `src/sql/`    | DDL と SQL の解析、Oracle・Db2・MySQL の構文の変換                                          |
-| `src/tests/`  | JUnit・Playwright・Vitest などのテストの解析                                                |
-| `src/value/`  | カラムに設定する値・取得元・条件の追跡                                                      |
-| `src/link/`   | 解析結果の統合、画面と API の対応付け、診断                                                 |
-| `src/common/` | ファイルの範囲、jar の読み取り、XML の解析、複雑度                                          |
-| `src/ui/`     | 画面                                                                                        |
-| `scripts/`    | HTML ファイルの作成と、ライセンスの本文の収集                                               |
-| `examples/`   | テストと動作確認に使用するサンプル                                                          |
-| `test/`       | 解析のテスト（`analysis/`）と、ブラウザーでの確認（`e2e/`）                                 |
+| フォルダ      | 内容                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| `src/java/`   | クラスファイルとソースの解析、Spring・Struts・GWT などの入口、jOOQ・MyBatis・JPA などの操作  |
+| `src/front/`  | Vue・TypeScript・HTML・JSP の解析、サーバー側の TypeScript（Drizzle・Prisma）                |
+| `src/python/` | Python の解析、SQLAlchemy・Django・pandas などの操作                                         |
+| `src/sql/`    | DDL と SQL の解析、Oracle・Db2・MySQL の構文の変換                                           |
+| `src/tests/`  | JUnit・Playwright・Vitest などのテストの解析                                                 |
+| `src/value/`  | カラムに設定する値・取得元・条件の追跡                                                       |
+| `src/link/`   | 解析結果の統合、画面と API の対応付け、診断                                                  |
+| `src/common/` | ファイルの範囲、jar の読み取り、XML の解析、複雑度                                           |
+| `src/ui/`     | 画面                                                                                         |
+| `scripts/`    | HTML ファイルの作成と、ライセンスの本文の収集                                                |
+| `examples/`   | テストと動作確認に使用するサンプル                                                           |
+| `test/`       | 解析のテスト（`analysis/`）、テスト用のサンプル（`fixtures/`）、ブラウザーでの確認（`e2e/`） |
 
 ## 解析の方法
 
@@ -45,7 +45,7 @@ tree-sitter の構文木を順に解釈し、型ヒント・代入・戻り値�
 
 ### SQL
 
-PostgreSQL の構文解析器（libpg-query）で解析する。Oracle・Db2・MySQL の構文は、`src/sql/dialect.js` で PostgreSQL の構文に変換してから解析する。
+PostgreSQL の構文解析器（libpg-query）で解析する。Oracle・Db2・MySQL の構文は、`src/sql/dialect.js`、SQL Server の DDL は `src/sql/mssql.js` で PostgreSQL の構文に変換してから解析する。
 
 ### 値の追跡
 
@@ -75,15 +75,24 @@ export function analyzeFront(files) {
 
 容量を減らすため、解析結果の属性名は短くしている。主なものは次のとおり。
 
-| 属性              | 内容                                                                    |
-| ----------------- | ----------------------------------------------------------------------- |
-| `nodes[].id`      | 要素の識別子。API は `a:GET /orders`、テーブルは `t:sales_order` の形式 |
-| `nodes[].k`       | 種類（`page`・`event`・`func`・`api`・`method`・`table`・`view` など）  |
-| `nodes[].n`・`.d` | 名称、説明または論理名                                                  |
-| `nodes[].f`・`.l` | ファイル、行                                                            |
-| `edges[].s`・`.t` | 接続元、接続先                                                          |
-| `edges[].k`       | 接続の種類（`call`・`http`・`db`・`nav` など）                          |
-| `edges[].op`      | テーブルの操作（`C`・`R`・`U`・`D`）                                    |
-| `val`             | 値の追跡に使用する、メソッドごとの式                                    |
+| 属性              | 内容                                                                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nodes[].id`      | 要素の識別子。API は `a:GET /orders`、テーブルは `t:sales_order` の形式                                                                        |
+| `nodes[].k`       | 種類（`page`・`event`・`func`・`api`・`method`・`table`・`view` など）                                                                         |
+| `nodes[].n`・`.d` | 名称、説明または論理名                                                                                                                         |
+| `nodes[].f`・`.l` | ファイル、行                                                                                                                                   |
+| `edges[].s`・`.t` | 接続元、接続先                                                                                                                                 |
+| `edges[].k`       | 接続の種類（`call`・`http`・`db`・`nav` など）                                                                                                 |
+| `edges[].op`      | テーブルの操作（`C`・`R`・`U`・`D`）                                                                                                           |
+| `deps.u`          | 依存関係の単位。`[識別子, ファイル, 行]` の一覧。Java は最上位のクラス、そのほかはファイル                                                     |
+| `deps.e`          | 依存関係。`[接続元の番号, 接続先の番号, 種類]` の一覧。種類は `x`（継承）・`i`（実装）・`r`（型の参照）・`m`（import）・`t`（型だけの import） |
+| `val`             | 値の追跡に使用する、メソッドごとの式                                                                                                           |
 
 形式を変更した場合は、保存済みの解析結果を開いたときの互換性を確認する。
+
+## 依存関係図とネットワーク図
+
+`src/ui/deps.js` で、`edges` をクラス・ファイルの単位に集約し、`deps` の関係を加える。API を経由する関係は、呼び出し元と、API を処理するクラスの関係にする。`deps` がない以前の解析結果では、`edges` だけを使用する。
+
+- 依存関係図（`dep-graph.js`）は、`layers.js` で配置を計算する。循環する要素（強連結成分）を求め、逆向きの線が少なくなる順序に並べる。
+- ネットワーク図（`network.js`）は、`force.js` で配置を計算する。反発力を Barnes–Hut 法で近似し、描画の合間に分けて計算する。乱数を使用しないため、同じ解析結果からは毎回同じ配置になる。

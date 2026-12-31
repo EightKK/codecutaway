@@ -8,7 +8,7 @@ import { dbRec, reachDiff } from '../value/moves.js';
 
 /** 変更検知による更新と、実行されないテーブルの操作を反映する。 */
 export async function finishValues(cx) {
-  const { edges, tick, guard, srcClass, C, mNode, layerOf, SE, keep, ids, val } = cx;
+  const { edges, tick, progress, guard, srcClass, C, mNode, layerOf, SE, keep, ids, val } = cx;
 
   // 変更検知による更新（永続化されたエンティティの設定用メソッド）を、テーブルの更新として加える
   if (val && Object.values(val.m).some((m) => m.v?.some((x) => x.dirty !== undefined))) {
@@ -59,14 +59,9 @@ export async function finishValues(cx) {
           (out.get(e.s) || out.set(e.s, []).get(e.s)).push(e);
         }
       }
-      const end = Date.now() + 40000;
-      for (const n of keep) {
-        if (!(n.k === 'api' ? val.api[n.id] : (n.en || n.rt) && n.k === 'method')) {
-          continue;
-        }
-        if (Date.now() > end) {
-          break;
-        }
+      const roots = keep.filter((n) => (n.k === 'api' ? val.api[n.id] : (n.en || n.rt) && n.k === 'method'));
+      for (const [i, n] of roots.entries()) {
+        progress('テーブルの操作を確認中', i / roots.length);
         const q = [n.id];
         const sn = new Set(q);
         const near = [];
@@ -91,7 +86,7 @@ export async function finishValues(cx) {
 
 /** 変更検知による更新（永続化されたエンティティの設定用メソッド）を、テーブルの更新として加える。 */
 function addDirtyUpdates(cx) {
-  const { guard, val, edges, mNode, tables, keep } = cx;
+  const { guard, progress, issue, val, edges, mNode, nIdx, tables, keep } = cx;
 
   guard('変更検知による更新', null, () => {
     const V = new Values(val);
@@ -145,18 +140,34 @@ function addDirtyUpdates(cx) {
         q[1] += 'U';
       }
     };
-    const end = Date.now() + 15000;
-    for (const id of Object.keys(val.api)) {
-      if (Date.now() < end) {
+    // only：変更検知の対象だけを調べ、表示用の文は作成しない
+    const apis = Object.keys(val.api);
+    const jobs = keep.filter((n) => (n.en || n.rt) && n.k === 'method' && val.m[n.id.slice(2)]);
+    const total = apis.length + jobs.length;
+    let done = 0;
+    // 時間で打ち切ると、使用する PC によって結果が変わるため、起点ごとの処理の量だけを制限する
+    const each = (n, f) => {
+      progress('変更検知による更新を確認中', done++ / total);
+      f();
+      if (V.over && n && !n.del) {
+        issue('limit', `${n.n}: 呼び出しの経路が多いため、変更検知による更新の一部を確認していません。`, {
+          id: n.id,
+          f: n.f,
+          l: n.l,
+        });
+      }
+    };
+    for (const id of apis) {
+      each(nIdx.get(id), () => {
         root = val.api[id][0];
-        V.api(id, { budget: 100000 });
-      }
+        V.api(id, { budget: 100000, only: 1 });
+      });
     }
-    for (const n of keep) {
-      if ((n.en || n.rt) && n.k === 'method' && Date.now() < end && val.m[n.id.slice(2)]) {
+    for (const n of jobs) {
+      each(n, () => {
         root = n.id.slice(2);
-        V.run(root, []);
-      }
+        V.run(root, [], { only: 1 });
+      });
     }
     // 新規のエンティティにも使われるメソッドでは、更新になる側の呼び出し元に付ける
     for (const [k, h] of hit) {

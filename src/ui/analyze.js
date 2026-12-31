@@ -19,43 +19,76 @@ export const other = (out, p) => {
     (out.seen ||= {})[l] = (out.seen[l] || 0) + 1;
   }
 };
+/** 読み取れないフォルダを記録して、残りのフォルダの読み取りを続ける。選択したフォルダ自体を読み取れない場合は、エラーにする。 */
+async function readDir(p, out, read) {
+  try {
+    await read();
+  } catch (e) {
+    if (!p) {
+      throw e;
+    }
+    (out.unread ||= []).push(p + '/');
+  }
+}
+
 export async function walkHandle(d, p, out) {
   const js = [];
-  for await (const [n, e] of d.entries()) {
-    const q = p ? p + '/' + n : n;
-    if (e.kind === 'directory') {
-      if (want.dir(n, q)) {
-        js.push(walkHandle(e, q, out));
+  await readDir(p, out, async () => {
+    for await (const [n, e] of d.entries()) {
+      const q = p ? p + '/' + n : n;
+      if (e.kind === 'directory') {
+        if (want.dir(n, q)) {
+          js.push(walkHandle(e, q, out));
+        }
+      } else if (want.file(q)) {
+        out.push({ path: q, file: () => e.getFile() });
+      } else {
+        other(out, q);
       }
-    } else if (want.file(q)) {
-      out.push({ path: q, file: () => e.getFile() });
-    } else {
-      other(out, q);
     }
-  }
+  });
   await Promise.all(js);
 }
 
 export async function walkEntry(d, p, out) {
   const r = d.createReader();
-  for (;;) {
-    const es = await new Promise((a, b) => r.readEntries(a, b));
-    if (!es.length) {
-      break;
-    }
-    for (const e of es) {
-      const q = p ? p + '/' + e.name : e.name;
-      if (e.isDirectory) {
-        if (want.dir(e.name, q)) {
-          await walkEntry(e, q, out);
+  await readDir(p, out, async () => {
+    for (;;) {
+      const es = await new Promise((a, b) => r.readEntries(a, b));
+      if (!es.length) {
+        break;
+      }
+      for (const e of es) {
+        const q = p ? p + '/' + e.name : e.name;
+        if (e.isDirectory) {
+          if (want.dir(e.name, q)) {
+            await walkEntry(e, q, out);
+          }
+        } else if (want.file(q)) {
+          out.push({ path: q, file: () => new Promise((a, b) => e.file(a, b)) });
+        } else {
+          other(out, q);
         }
-      } else if (want.file(q)) {
-        out.push({ path: q, file: () => new Promise((a, b) => e.file(a, b)) });
-      } else {
-        other(out, q);
       }
     }
+  });
+}
+
+/** 選択したフォルダを追加する。同じフォルダの場合は置き換え、名前だけが同じ場合は番号を付ける。 */
+export async function addPicked(name, files, hd) {
+  const l = picked.slice();
+  for (const [i, x] of l.entries()) {
+    if (hd && x.hd && (await hd.isSameEntry(x.hd).catch(() => false))) {
+      l[i] = { name: x.name, files, hd };
+      setPicked(l);
+      return;
+    }
   }
+  let nm = name;
+  for (let i = 2; l.some((x) => x.name === nm); i++) {
+    nm = `${name} (${i})`;
+  }
+  setPicked([...l, { name: nm, files, hd }]);
 }
 
 /** 解析したフォルダの情報が残っている場合は、設定を変更して解析し直せる。 */
@@ -74,13 +107,15 @@ export async function analyze(conf0) {
   const multi = picked.length > 1;
   const conf = conf0?.calls ? conf0 : await getConf(name);
   const seen = {};
+  const full = (x, p) => (multi ? x.name + '/' + p : p);
+  const unread = picked.flatMap((x) => (x.files.unread || []).map((p) => full(x, p)));
   for (const x of picked) {
     for (const k in x.files.seen || {}) {
       seen[k] = (seen[k] || 0) + x.files.seen[k];
     }
   }
   const list = picked.flatMap((x) =>
-    x.files.map((f) => ({ path: multi ? x.name + '/' + f.path : f.path, test: want.test(f.path), file: f.file })),
+    x.files.map((f) => ({ path: full(x, f.path), test: want.test(f.path), file: f.file })),
   );
   const tx = h('div', { role: 'status' });
   const bar = h('i');
@@ -107,6 +142,7 @@ export async function analyze(conf0) {
             const f = await x.file();
             return { path: x.path, test: x.test, mtime: f.lastModified, buf: await f.arrayBuffer() };
           } catch {
+            unread.push(x.path);
             return null;
           }
         }),
@@ -133,15 +169,14 @@ export async function analyze(conf0) {
         }
       };
       w.onerror = (e) => ng(new Error(e.message || 'Web Worker を起動できません。'));
-      w.postMessage({ files, tsWasm, javaWasm, pyWasm, pgWasm, tsLib: new TextDecoder().decode(lib), conf, seen }, [
-        ...files.map((f) => f.buf),
-        tsWasm,
-        javaWasm,
-        pgWasm,
-      ]);
+      w.postMessage(
+        { files, tsWasm, javaWasm, pyWasm, pgWasm, tsLib: new TextDecoder().decode(lib), conf, seen, unread },
+        [...files.map((f) => f.buf), tsWasm, javaWasm, pgWasm],
+      );
+    }).finally(() => {
+      w.terminate();
+      URL.revokeObjectURL(url);
     });
-    w.terminate();
-    URL.revokeObjectURL(url);
     r.name = name;
     if (!r.nodes.length) {
       return start('解析の対象になるコードが見つかりません。選択したフォルダを確認してください。');

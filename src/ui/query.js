@@ -205,7 +205,10 @@ export function queryTab(bodyEl, cur, pick) {
   const draw = () => {
     const l = rows();
     const LIM = 300;
-    info.textContent = `${num(l.length)} 件` + (all.over ? '（経路が多いため、一部だけを表示しています）' : '');
+    info.textContent =
+      `${num(l.length)} 件` +
+      (all.over ? '（経路が多いため、一部だけを表示しています）' : '') +
+      (G.r.nosrc ? '　SQL を除いて保存した解析結果のため、文字列で記述した SQL の条件は表示しません。' : '');
     if (!l.length) {
       wrap.replaceChildren(
         h(

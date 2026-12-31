@@ -202,7 +202,17 @@ export function finishFront(cx) {
       errors.push({ f: prisma[0]?.path || '', m: String(e.message || e) });
     }
   }
-  return { nodes, edges, http, navs, errors, lits: urlTexts(), count: files2.length, ...db };
+  return {
+    nodes,
+    edges,
+    http,
+    navs,
+    errors,
+    lits: urlTexts(),
+    imports: importsOf(cx),
+    count: files2.length,
+    ...db,
+  };
   /** URL に見える文字列と、それを渡している関数。API の呼び出しとして認識できなかった書き方を調べるために使う。 */
   function urlTexts() {
     const out = [];
@@ -330,4 +340,38 @@ export function finishFront(cx) {
     }
     return out;
   }
+}
+
+/** ファイルの間の import。[読み込むファイル, 読み込まれるファイル, 種類] の一覧で返す。 */
+function importsOf(cx) {
+  const { files2, resolve, vpath } = cx;
+
+  const out = [];
+  for (const f of files2) {
+    const add = (spec, k) => {
+      const to = spec && ts.isStringLiteralLike(spec) && resolve(spec.text, f.fileName);
+      if (to) {
+        out.push([vpath(f.fileName), vpath(to), k]);
+      }
+    };
+    const walk = (n) => {
+      if (ts.isImportDeclaration(n)) {
+        const c = n.importClause;
+        const l = c?.namedBindings?.elements;
+        add(n.moduleSpecifier, c?.isTypeOnly || (l?.length && !c.name && l.every((x) => x.isTypeOnly)) ? 't' : 'm');
+      } else if (ts.isExportDeclaration(n)) {
+        add(n.moduleSpecifier, n.isTypeOnly ? 't' : 'm');
+      } else if (
+        ts.isCallExpression(n) &&
+        (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText() === 'require')
+      ) {
+        add(n.arguments[0], 'm');
+      } else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument)) {
+        add(n.argument.literal, 't');
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(f);
+  }
+  return out;
 }

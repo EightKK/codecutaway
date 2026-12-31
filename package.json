@@ -1,6 +1,6 @@
 {
   "name": "codecutaway",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Web アプリのソースコードを解析し、画面から API・Java・テーブルまでのつながりをメソッド単位で閲覧できる、単一の HTML ファイルのツール",
   "keywords": [
     "code-map",
@@ -38,7 +38,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run lint && npm run format:check && npm test && npm run build && npm run test:e2e",
-    "example": "mvn -q -f examples/order-management/backend/pom.xml test-compile",
+    "example": "mvn -q -f examples/order-management/backend/pom.xml test-compile && mvn -q -f test/fixtures/lot-management/pom.xml test-compile",
     "release": "npm run example && npm run check && node scripts/release.mjs"
   },
   "dependencies": {

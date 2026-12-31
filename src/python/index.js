@@ -287,6 +287,31 @@ function loadModules(cx) {
       }
     }
   }
+  /** モジュールの間の import。[読み込むファイル, 読み込まれるファイル, 種類] の一覧で返す。 */
+  P.imports = () => {
+    const out = [];
+    for (const m of P.mods) {
+      const walk = (n) => {
+        if (/^import(_from)?_statement$/.test(n.t)) {
+          for (const [, r] of impOf(m, n)) {
+            const deep =
+              r.x &&
+              (typeof r.mod === 'string'
+                ? r.mod + '.' + r.x
+                : { rel: r.mod.rel, x: [r.mod.x, r.x].filter(Boolean).join('.') });
+            const f = (deep && modRef(deep, m)?.f) || modRef(r.deep || r.mod, m)?.f;
+            if (f && !m.test) {
+              out.push([m.path, f.path, 'm']);
+            }
+          }
+          return;
+        }
+        n.c.forEach(walk);
+      };
+      walk(m.ast);
+    }
+    return out;
+  };
   Object.assign(cx, { dirOf, modOf, Tx, impOf, relMod, modRef, modName });
 }
 

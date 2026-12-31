@@ -106,10 +106,22 @@ const assets = {
 const encode = (bytes) => zlib.gzipSync(bytes, { level: 9 }).toString('base64');
 const script = app.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 
+// 外部との通信を、ブラウザーでも禁止する
+const policy = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:",
+  'worker-src blob:',
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
 const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="CodeCutaway ${version}">
 <title>CodeCutaway</title>

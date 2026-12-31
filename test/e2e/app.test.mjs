@@ -15,6 +15,8 @@ const VIEWS = [
   ['構造', '構造図'],
   ['構造', 'シーケンス図'],
   ['構造', '影響調査'],
+  ['構造', '依存関係図'],
+  ['構造', 'ネットワーク図'],
   ['データ', 'CRUD表'],
   ['データ', '更新内容'],
   ['データ', '参照条件'],
@@ -101,6 +103,209 @@ describe('ブラウザーでの操作', () => {
     await saved.waitForSelector('header h1', { timeout: 30_000 });
     assert.equal(await saved.title(), 'stock-api - CodeCutaway');
     await saved.close();
+  });
+
+  it('ソースコードを含めずに保存した HTML に、SQL とコメントが残らない', async () => {
+    const p = await browser.newPage({ acceptDownloads: true });
+    p.on('pageerror', (e) => errors.push(String(e)));
+    await p.addInitScript(() => {
+      window.showDirectoryPicker = undefined;
+    });
+    await p.goto(pathToFileURL(HTML).href);
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.click('text="フォルダを選択"')]);
+    await chooser.setFiles(path.join(ROOT, 'test/fixtures/lot-management'));
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1', { timeout: 60_000 });
+    await p.click('header >> text="解析結果を保存"');
+    await p.uncheck('dialog input[type="checkbox"]');
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('dialog >> text="保存"')]);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-')), 'nosrc.html');
+    await download.saveAs(file);
+
+    const saved = await browser.newPage();
+    saved.on('pageerror', (e) => errors.push(String(e)));
+    await saved.goto(pathToFileURL(file).href);
+    await saved.waitForSelector('header h1', { timeout: 30_000 });
+    const text = await saved.evaluate(() => JSON.stringify(window.__codecutaway.G.r));
+    assert.doesNotMatch(text, /update Lot l set|検査実績を登録する/);
+    assert.match(text, /検査実績/);
+    for (const [tab, view] of VIEWS) {
+      await saved.click(`header .tabs >> text="${tab}"`);
+      if (view) {
+        await saved.click(`.subbar .tabs >> text=/^${view}/`);
+      }
+      await saved.waitForTimeout(100);
+      assert.ok((await saved.innerText('.shell > div:last-child')).trim(), `${tab} ${view || ''}`);
+    }
+    await saved.close();
+
+    await p.click('header .tabs >> text="差分比較"');
+    await p.setInputFiles('#basefile', file);
+    await p.waitForSelector('text="差分はありません。"', { timeout: 30_000 });
+    await p.close();
+  });
+
+  /** 仮のフォルダを選択できる画面を開く。folders は、選択する順に並べたフォルダの内容。 */
+  const openWith = async (folders) => {
+    const p = await browser.newPage();
+    p.on('pageerror', (e) => errors.push(String(e)));
+    await p.addInitScript((list) => {
+      class Handle {
+        constructor(name, content) {
+          Object.defineProperty(this, 'content', { value: content });
+          this.name = name;
+          this.kind = typeof content === 'object' && content !== null ? 'directory' : 'file';
+        }
+        async getFile() {
+          if (this.content === null) {
+            throw new DOMException('読み取れません。', 'NotReadableError');
+          }
+          return new File([this.content], this.name);
+        }
+        async *entries() {
+          for (const [name, content] of Object.entries(this.content)) {
+            if (name === '!') {
+              throw new DOMException('読み取れません。', 'NotAllowedError');
+            }
+            yield [name, new Handle(name, content)];
+          }
+        }
+        async isSameEntry(other) {
+          return other.content === this.content;
+        }
+      }
+      let i = 0;
+      window.showDirectoryPicker = async () => new Handle(...list[i++]);
+    }, folders);
+    await p.goto(pathToFileURL(HTML).href);
+    return p;
+  };
+  const table = (name) => `CREATE TABLE ${name} (id int);`;
+
+  it('読み取れないファイルとフォルダを除いて解析し、診断に表示する', async () => {
+    const p = await openWith([
+      ['repo', { 'a.sql': table('lot'), 'b.sql': null, sub: { '!': '' }, ok: { 'c.sql': table('item') } }],
+    ]);
+    await p.click('text="フォルダを選択"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1');
+    assert.match(await p.innerText('.dgx'), /読み取れないファイルまたはフォルダがあります/);
+    const result = await p.evaluate(() => {
+      const r = window.__codecutaway.G.r;
+      return { tables: r.nodes.map((n) => n.n).sort(), issues: r.issues.map((x) => x.m) };
+    });
+    assert.deepEqual(result.tables, ['item', 'lot']);
+    assert.deepEqual(result.issues, ['ファイルを読み取れません: b.sql', 'フォルダを読み取れません: sub']);
+    await p.close();
+  });
+
+  it('選択したフォルダを読み取れない場合は、エラーを表示して選択し直せる', async () => {
+    const p = await openWith([
+      ['repo', { '!': '' }],
+      ['other', { 'a.sql': table('lot') }],
+    ]);
+    await p.click('text="フォルダを選択"');
+    assert.match(await p.innerText('.drop .err'), /「repo」を読み取れません/);
+    await p.click('text="フォルダを選択"');
+    await p.waitForSelector('text="解析を開始"');
+    await p.close();
+  });
+
+  it('同じ名前の別のフォルダは、番号を付けて両方を解析する', async () => {
+    const p = await openWith([
+      ['src', { 'a.sql': table('lot') }],
+      ['src', { 'a.sql': table('item') }],
+    ]);
+    await p.click('text="フォルダを選択"');
+    await p.click('text="フォルダを追加"');
+    await p.waitForSelector('text="src、src (2)"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1');
+    const files = await p.evaluate(() => window.__codecutaway.G.r.nodes.map((n) => `${n.n} ${n.f}`).sort());
+    assert.deepEqual(files, ['item src (2)/a.sql', 'lot src/a.sql']);
+    await p.close();
+  });
+
+  it('依存関係図とネットワーク図で、循環する依存とつながりを確認する', async () => {
+    const files = { 'vite.config.js': 'export default {}' };
+    for (let i = 0; i < 45; i++) {
+      const to = i % 15 === 14 ? '' : `import { f${i + 1} } from '../d${(i + 1) % 3}/m${i + 1}'\n`;
+      (files[`d${i % 3}`] ??= {})[`m${i}.js`] =
+        `${to}export function f${i}() {\n  return ${to ? `f${i + 1}()` : i}\n}\n`;
+    }
+    files.d0['m0.js'] = `import { f2 } from '../d2/m2'\n${files.d0['m0.js']}`;
+    files.d2['m2.js'] = `import { f0 } from '../d0/m0'\n${files.d2['m2.js']}`;
+    const p = await openWith([['repo', files]]);
+    await p.click('text="フォルダを選択"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1');
+    await p.click('.subbar .tabs >> text="依存関係図"');
+    const ids = () => p.$$eval('.nd', (l) => l.map((e) => e.dataset.id).sort());
+    assert.deepEqual(await ids(), ['d:d0', 'd:d1', 'd:d2', 'f:vite.config.js']);
+    assert.match(await p.innerText('.detail'), /循環する依存（1）/);
+    await p.dblclick('.nd[data-id="d:d0"]');
+    assert.equal((await ids()).length, 18);
+    await p.click('.nd[data-id="d:d1"]');
+    assert.match(await p.innerText('.detail'), /m0\.js → m1\.js/);
+    await p.click('.nd.sel');
+    await p.click('text="図に表示"');
+    assert.deepEqual(await ids(), ['f:d0/m0.js', 'f:d1/m1.js', 'f:d2/m2.js']);
+    assert.equal(await p.locator('.ed.cy').count(), 4);
+
+    await p.click('.nd[data-id="f:d0/m0.js"]');
+    await p.click('text="ネットワーク図で表示"');
+    await p.waitForSelector('.nw canvas[data-done="1"]');
+    const pane = await p.innerText('.detail');
+    assert.match(pane, /m0\.js/);
+    assert.match(pane, /依存先（2）/);
+    assert.match(pane, /依存元（1）/);
+    assert.match(await p.innerText('.bar'), /要素 45 件/);
+    await p.click('text="つながりのない要素"');
+    assert.match(await p.innerText('.bar'), /要素 46 件/);
+
+    // import の情報がない以前の解析結果では、その旨を表示する
+    await p.evaluate(() => {
+      const { G } = window.__codecutaway;
+      delete G.r.deps;
+      delete G.dep;
+    });
+    await p.click('.subbar .tabs >> text="依存関係図"');
+    await p.waitForTimeout(100);
+    if (await p.locator('.nd.sel').count()) {
+      await p.click('.nd.sel');
+    }
+    assert.match(await p.innerText('.detail'), /情報が含まれていません/);
+    await p.close();
+  });
+
+  it('URL の形式が正しくない場合も、解析結果を表示する', async () => {
+    const p = await openWith([['repo', { 'a.sql': table('lot') }]]);
+    await p.evaluate(() => {
+      location.hash = '#%';
+    });
+    await p.click('text="フォルダを選択"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1');
+    await p.evaluate(() => {
+      location.hash = '#%E3%81';
+    });
+    await p.waitForTimeout(100);
+    await p.close();
+  });
+
+  it('外部との通信を、ブラウザーで禁止する', async () => {
+    const p = await openWith([]);
+    const blocked = await p.evaluate(async () => {
+      const l = [];
+      addEventListener('securitypolicyviolation', (e) => l.push(e.effectiveDirective));
+      await fetch('https://example.com/').catch(() => {});
+      const image = new Image();
+      image.src = 'https://example.com/a.png';
+      await new Promise((r) => setTimeout(r, 200));
+      return l;
+    });
+    assert.deepEqual(blocked.sort(), ['connect-src', 'img-src']);
+    await p.close();
   });
 
   it('外部と通信せず、エラーが発生しない', () => {
