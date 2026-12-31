@@ -572,7 +572,7 @@ function callOnSession(cx, a0, name, n, A, b, fr, l) {
         /many$/.test(name) ||
         (pv?.items?.length && pv.items.every((x) => x.kv || x.t.some((y) => y.k === 'dct'))) ||
         (pv && name === 'execute' && pv.t.some((x) => x.k === 'lst' && x.l.some((y) => y.k === 'dct')));
-      const pin = pos && isP(A.st || {}) ? A.st : pv;
+      const pin = pos && isP(A.st) ? A.st : pv;
       const r = doSql(a0, pin, many, n);
       if (r) {
         b.last = r;

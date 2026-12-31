@@ -259,11 +259,11 @@ function collectXmlBeans(cx) {
           }
         });
       } else if (n === 'pointcut') {
-        pointcuts.set(x.a.id, x.a.expression);
+        pointcuts.set(x.a.id, { expr: x.a.expression });
       } else if (n === 'aspect') {
         const ref = x.a.ref;
         for (const p of kids(x, 'pointcut')) {
-          pointcuts.set(p.a.id, p.a.expression);
+          pointcuts.set(p.a.id, { expr: p.a.expression });
         }
         for (const p of kids(x)) {
           if (/^(around|before|after|after-returning|after-throwing)$/.test(ln(p))) {
@@ -273,7 +273,7 @@ function collectXmlBeans(cx) {
                 for (const m of meth(c, (m) => m.n === p.a.method)) {
                   conf.adv.push({
                     n: mNode.get(m.id),
-                    pc: p.a.pointcut || pointcuts.get(p.a['pointcut-ref']) || '',
+                    pc: p.a.pointcut || pointcuts.get(p.a['pointcut-ref'])?.expr || '',
                     m,
                   });
                 }
@@ -289,9 +289,10 @@ function collectXmlBeans(cx) {
     for (const m of c.methods) {
       const a = m.anns.find((z) => /\/Pointcut$/.test(z.t));
       if (a) {
-        pointcuts.set(m.n, a.a.value);
-        pointcuts.set(c.name.replace(/\//g, '.') + '.' + m.n, a.a.value);
-        pointcuts.set(S(c.name) + '.' + m.n, a.a.value);
+        const p = { expr: a.a.value, c, m };
+        pointcuts.set(m.n, p);
+        pointcuts.set(c.name.replace(/\//g, '.') + '.' + m.n, p);
+        pointcuts.set(S(c.name) + '.' + m.n, p);
       }
     }
   }
@@ -1163,8 +1164,11 @@ function collectForwards(cx) {
   return { conf, navs, asyncM, beans, rpc };
 }
 
-/** AOP の対象の指定を、クラスとメソッドの判定に変換する。 */
-export function pointcutMatch(expr, pcs, isSub, beansOf, d = 0) {
+/**
+ * AOP の対象の指定を、クラスとメソッドの判定に変換する。at は、指定を記述したクラス（c）とメソッド（m）。
+ * 返り値の ann は、アノテーションで対象を限定していることを表す。
+ */
+export function pointcutMatch(expr, pcs, isSub, beansOf, at = {}, d = 0) {
   if (d > 6 || !expr) {
     return null;
   }
@@ -1212,16 +1216,16 @@ export function pointcutMatch(expr, pcs, isSub, beansOf, d = 0) {
   );
   const or = split(t, '||');
   if (or.length > 1) {
-    const l = or.map((x) => pointcutMatch(x, pcs, isSub, beansOf, d + 1)).filter(Boolean);
-    return l.length ? (c, m) => l.some((f) => f(c, m)) : null;
+    const l = or.map((x) => pointcutMatch(x, pcs, isSub, beansOf, at, d + 1)).filter(Boolean);
+    return l.length ? Object.assign((c, m) => l.some((f) => f(c, m)), { ann: l.every((f) => f.ann) }) : null;
   }
   const and = split(t, '&&');
   if (and.length > 1) {
-    const l = and.map((x) => pointcutMatch(x, pcs, isSub, beansOf, d + 1)).filter(Boolean);
-    return l.length ? (c, m) => l.every((f) => f(c, m)) : null;
+    const l = and.map((x) => pointcutMatch(x, pcs, isSub, beansOf, at, d + 1)).filter(Boolean);
+    return l.length ? Object.assign((c, m) => l.every((f) => f(c, m)), { ann: l.some((f) => f.ann) }) : null;
   }
   if (t[0] === '!') {
-    const f = pointcutMatch(t.slice(1), pcs, isSub, beansOf, d + 1);
+    const f = pointcutMatch(t.slice(1), pcs, isSub, beansOf, at, d + 1);
     return f && ((c, m) => !f(c, m));
   }
   const q = /^([\w.@]+)\s*\(([\s\S]*)\)$/.exec(t);
@@ -1278,11 +1282,28 @@ export function pointcutMatch(expr, pcs, isSub, beansOf, d = 0) {
     const r = rx(a);
     return (c) => beansOf(c).some((n) => r.test(n));
   }
+  if (/^@(annotation|within|target)$/.test(k)) {
+    const is = annotationMatch(a.trim(), at);
+    return is && Object.assign((c, m) => (k === '@annotation' ? m : c).anns.some(is), { ann: true });
+  }
   if (/^@/.test(k) || k === 'args') {
     return null;
   }
-  const ref = pcs.get(k) || pcs.get(k.split('.').slice(-2).join('.')) || pcs.get(k.split('.').pop());
-  return ref ? pointcutMatch(ref, pcs, isSub, beansOf, d + 1) : null;
+  // 同じ名前の指定が複数のクラスにあるため、記述したクラスの中を先に探す
+  const own = at.c && !k.includes('.') && pcs.get(at.c.name.replace(/\//g, '.') + '.' + k);
+  const ref = own || pcs.get(k) || pcs.get(k.split('.').slice(-2).join('.')) || pcs.get(k.split('.').pop());
+  return ref ? pointcutMatch(ref.expr, pcs, isSub, beansOf, ref, d + 1) : null;
+}
+
+/** AOP の対象の指定に記述したアノテーションの判定。引数の名前の場合は、引数の型を使用する。 */
+function annotationMatch(name, at) {
+  if (/^[a-z]\w*$/.test(name)) {
+    const i = at.m?.pn?.indexOf(name) ?? -1;
+    const t = i >= 0 && parseDesc(at.m.d).a[i]?.slice(1, -1);
+    return t ? (x) => x.t === t : null;
+  }
+  const t = name.replace(/\./g, '/');
+  return (x) => x.t === t || x.t.replace(/\$/g, '/') === t || (!t.includes('/') && x.t.endsWith('/' + t));
 }
 
 /** Spring の bean と、フィールドに設定される実装クラス。 */

@@ -146,7 +146,7 @@ export function collectControllers(cx) {
       if (c.anns.some((a) => a.t.endsWith('/Aspect'))) {
         for (const a of m.anns) {
           if (/\/(Around|Before|After|AfterReturning|AfterThrowing)$/.test(a.t)) {
-            advices.push({ n, pc: a.a.value || a.a.pointcut || '', m });
+            advices.push({ n, pc: a.a.value || a.a.pointcut || '', c, m });
           }
         }
       }
@@ -455,58 +455,29 @@ export function linkAspects(cx) {
   };
   for (const a of advices) {
     const pf = guard('AOP の対象', null, () =>
-      pointcutMatch(a.pc, SE.conf.pointcuts, superRe, (c) => beanNames.get(c.name) || []),
+      pointcutMatch(a.pc, SE.conf.pointcuts, superRe, (c) => beanNames.get(c.name) || [], a),
     );
-    if (pf) {
-      const spring = (c) => beanNames.has(c.name) || c.anns.length || orm.repo.has(c.name);
-      let hit = 0;
-      for (const c of classes) {
-        if (C.get(c.name) !== c || c.anns.some((x) => x.t.endsWith('/Aspect')) || !spring(c)) {
-          continue;
-        }
-        for (const m of c.methods) {
-          const n = mNode.get(m.id);
-          if (n && n !== a.n && !/^</.test(m.n) && !(m.acc & 0x2) && pf(c, m)) {
-            hit++;
-            edges.push({ s: n.id, t: a.n.id, k: 'aop', l: n.l });
-          }
-        }
-      }
-      if (hit || !/@(annotation|within)\(/.test(a.pc)) {
-        if (!hit) {
-          issue('aop', `AOP の対象のメソッドがありません: ${a.pc}`, { id: a.n.id, f: a.n.f, l: a.n.l });
-        }
-        continue;
-      }
-    }
-    const ps = [];
-    for (const q of a.pc.matchAll(/@(annotation|within)\(([^)]+)\)/g)) {
-      let t = q[2].trim();
-      if (!t.includes('.')) {
-        const i2 = a.m.pn?.indexOf(t) ?? -1;
-        if (i2 >= 0) {
-          t = parseDesc(a.m.d).a[i2].slice(1, -1);
-        }
-      }
-      ps.push([q[1], t.replace(/\./g, '/')]);
-    }
-    if (!ps.length) {
+    if (!pf) {
       issue('aop', `AOP の対象を特定できません: ${a.pc}`, { id: a.n.id, f: a.n.f, l: a.n.l });
       continue;
     }
+    const spring = (c) => beanNames.has(c.name) || c.anns.length || orm.repo.has(c.name);
+    let hit = 0;
     for (const c of classes) {
+      if (C.get(c.name) !== c || c.anns.some((x) => x.t.endsWith('/Aspect')) || !(pf.ann || spring(c))) {
+        continue;
+      }
       for (const m of c.methods) {
         const n = mNode.get(m.id);
-        if (
-          n &&
-          n !== a.n &&
-          ps.some(([k, t]) =>
-            (k === 'annotation' ? m.anns : c.anns).some((x) => x.t === t || x.t.replace(/\$/g, '/') === t),
-          )
-        ) {
+        if (n && n !== a.n && !/^</.test(m.n) && !(m.acc & 0x2) && pf(c, m)) {
+          hit++;
           edges.push({ s: n.id, t: a.n.id, k: 'aop', l: n.l });
         }
       }
+    }
+    // アノテーションで限定する処理は、アノテーションを使用していない場合があるため、対象がなくても表示しない
+    if (!hit && !pf.ann) {
+      issue('aop', `AOP の対象のメソッドがありません: ${a.pc}`, { id: a.n.id, f: a.n.f, l: a.n.l });
     }
   }
   cx.rpcs = rpcs;

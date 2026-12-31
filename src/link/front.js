@@ -484,6 +484,7 @@ function prepareMatch(fx) {
       let sc = 0;
       let ok = true;
       let loose = false;
+      let word = false;
       for (let q = 0; q < es.length && ok; q++) {
         if (es[q] === '**') {
           break;
@@ -504,6 +505,7 @@ function prepareMatch(fx) {
             ok = false;
           } else {
             sc += 1 + Math.min(0.9, lit.length * 0.02);
+            word ||= !lit && /^[a-z][a-z_-]+$/i.test(us[q]);
           }
         } else {
           if (segRe(us[q]).test(es[q])) {
@@ -513,7 +515,8 @@ function prepareMatch(fx) {
           }
         }
       }
-      if (!ok) {
+      // 固定の部分と可変の部分が互い違いになる組み合わせ（/users/{id} と /{org}/terms）は、別の API を表す
+      if (!ok || (loose && word)) {
         continue;
       }
       if (sc > bs) {

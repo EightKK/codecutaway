@@ -1,5 +1,5 @@
 // SQL の構文解析と、テーブル・カラムの参照の取得。
-import { myToPg, toPg } from './dialect.js';
+import { CLIENT_COMMAND, myToPg, toPg } from './dialect.js';
 import { qualify } from './names.js';
 
 export let raw = null;
@@ -98,6 +98,14 @@ export function splitSql(text) {
       continue;
     }
     if (!has) {
+      const from = text.lastIndexOf('\n', i - 1) + 1;
+      if (!text.slice(from, i).trim()) {
+        const end = text.indexOf('\n', i);
+        if (CLIENT_COMMAND.test(text.slice(i, end < 0 ? n : end))) {
+          i = end < 0 ? n : end;
+          continue;
+        }
+      }
       has = true;
       s = i;
       sl = line;
