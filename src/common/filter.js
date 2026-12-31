@@ -145,7 +145,7 @@ export const want = {
       );
     }
     return (
-      /\.(prisma|java|vue|ts|mts|js|mjs|jsx|tsx|sql|ddl|db2|pks|pkb|prc|trg|jsp|jspx|jspf|tag|html?|xhtml|ftl)$/i.test(
+      /\.(prisma|java|vue|ts|mts|js|mjs|jsx|tsx|sql|ddl|db2|pks|pkb|prc|trg|jsp|jspx|jspf|tag|html?|xhtml|ftl|css)$/i.test(
         p,
       ) ||
       /(^|\/)(i18n|locales?|lang|messages)\/.*\.json$/.test(p) ||

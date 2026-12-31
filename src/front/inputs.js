@@ -237,7 +237,8 @@ export function defineInputs(cx) {
     childModel.set(vf, o);
     return o;
   };
-  const inputs = (c, d = 0) => {
+  /** 変数に対応する入力欄。lb は、項目名を特定できたか。 */
+  const field = (c, d = 0) => {
     if (d > 4) {
       return null;
     }
@@ -250,19 +251,25 @@ export function defineInputs(cx) {
       for (const m of h) {
         if (m.ch) {
           const r = modelVar(m.ch)[m.arg];
-          const q = r && inputs({ r, p: rest }, d + 1);
+          const q = r && field({ r, p: rest }, d + 1);
           if (q) {
-            return q;
+            // 値をそのまま渡す部品は、画面で部品を指定した箇所を入力欄とする
+            return rest.length ? q : { t: m.t || (q.lb ? q.t : nameOf(c)), lb: m.t || q.lb, f: m.f, l: m.l };
           }
         }
       }
       const m = h.find((x) => x.t) || h[0];
       if (!rest.length || !m.ch) {
-        return { k: 'input', t: m.t || c.p.at(-1) || roots2.get(c.r)?.name?.getText?.() || '入力欄', f: m.f, l: m.l };
+        return { t: m.t || nameOf(c), lb: m.t, f: m.f, l: m.l };
       }
-      return { k: 'input', t: (m.t ? m.t + ' の ' : '') + rest.join('.'), f: m.f, l: m.l };
+      return { t: (m.t ? m.t + ' の ' : '') + rest.join('.'), lb: m.t, f: m.f, l: m.l };
     }
     return null;
+  };
+  const nameOf = (c) => c.p.at(-1) || roots2.get(c.r)?.name?.getText?.() || '入力欄';
+  const inputs = (c) => {
+    const x = field(c);
+    return x && { k: 'input', t: x.t, f: x.f, l: x.l };
   };
   const uniS = (l) => {
     const o = [];
@@ -803,6 +810,15 @@ export function defineRequestFields(cx) {
     const flat = (e, s, p, d, cc) => {
       e = strip(e);
       if (!e || d > 7) {
+        return;
+      }
+      // JSON の文字列に変換して送信する本文は、変換する前の値の項目に分ける
+      if (
+        ts.isCallExpression(e) &&
+        e.arguments[0] &&
+        /^((window|globalThis)\.)?JSON\.stringify$/.test(e.expression.getText())
+      ) {
+        flat(e.arguments[0], s, p, d + 1);
         return;
       }
       if (!cc && (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e))) {

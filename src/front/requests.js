@@ -459,6 +459,15 @@ function callRequest(ca) {
   }
   ca.items = ev(a0);
   ca.om = null;
+  // 引数で受け取る関数の名前が fetch などと一致するだけで、URL を渡していない場合は、API の呼び出しではない
+  if (
+    g &&
+    ts.isIdentifier(e) &&
+    ca.symAt(e)?.valueDeclaration?.kind === SK.Parameter &&
+    !ca.strs(ca.items).some((s) => s?.includes('/'))
+  ) {
+    return true;
+  }
   if (g) {
     const u = ca.items.flatMap((x) => (x.n && ts.isObjectLiteralExpression(x.n) ? urlProp(x) : []));
     if (u.length) {

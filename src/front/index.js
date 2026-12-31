@@ -6,6 +6,7 @@ import { linkOptions, registerEvents } from './events.js';
 import { finishFront, linkCallbacks, linkNavigation } from './finish.js';
 import { defineInputs, defineOrigins, definePaths, defineRequestFields } from './inputs.js';
 import { defineCalls, defineHttp, defineRequestHelpers, expandRequests, linkCalls } from './requests.js';
+import { buildScreens, recordRequests } from './screen/index.js';
 import { findSeg, genVue, lineAt } from './sfc.js';
 import { tsPaths } from './tsconfig.js';
 import { defineEvaluator, defineReturns, defineSymbols, indexFunctions } from './symbols.js';
@@ -40,9 +41,10 @@ export function analyzeFront({
   defineOrigins(cx);
   definePaths(cx);
   defineRequestFields(cx);
+  recordRequests(cx);
   linkCallbacks(cx);
   linkNavigation(cx);
-  return finishFront(cx);
+  return { ...finishFront(cx), screens: buildScreens(cx) };
 }
 
 /** ソースを読み込み、Vue の部品を TypeScript の仮のファイルに変換する。 */

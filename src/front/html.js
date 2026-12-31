@@ -62,7 +62,8 @@ export function scanHtml(src, ctx = {}) {
     .replace(/<%--[\s\S]*?--%>|<!--(?!\[if)[\s\S]*?-->/g, keepNl)
     .replace(/<%@\s*include\s+file\s*=\s*(["'])(.*?)\1[^%]*%>/g, (z, q, f, i) => {
       inc.push({ p: f, l: lineAt(src, i) });
-      return keepNl(z);
+      // 読み込む位置を残すための目印
+      return `\u0002${inc.length - 1}\u0003${keepNl(z)}`;
     })
     .replace(/<%@[\s\S]*?%>/g, keepNl)
     .replace(
@@ -192,7 +193,21 @@ export function scanHtml(src, ctx = {}) {
   let m;
   let p = 0;
   const scripts = [];
-  const txt = (t) => {
+  const styles = [];
+  const unmark = (z) => z.replace(/\u0002\d+\u0003/g, '');
+  const txt = (t0) => {
+    const l = t0.split(/\u0002(\d+)\u0003/);
+    l.forEach((t, i) => {
+      if (i % 2) {
+        const { p: file, l: at } = inc[+t];
+        const up = st[st.length - 1] || null;
+        els.push({ n: 'jsp:directive.include', a: { file }, l: at, e: at, up, i: els.length, end: els.length + 1 });
+      } else {
+        word(t);
+      }
+    });
+  };
+  const word = (t) => {
     t = t
       .replace(/&nbsp;|&#160;/g, ' ')
       .replace(/&lt;/g, '<')
@@ -226,7 +241,7 @@ export function scanHtml(src, ctx = {}) {
     const a = {};
     for (const q of m[3].matchAll(/([^\s=>"'/<]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
       if (!(q[1] in a)) {
-        a[q[1]] = (q[2] ?? q[3] ?? q[4] ?? '')
+        a[q[1]] = unmark(q[2] ?? q[3] ?? q[4] ?? '')
           .replace(/&quot;/g, '"')
           .replace(/&amp;/g, '&')
           .replace(/&#39;/g, "'");
@@ -240,12 +255,13 @@ export function scanHtml(src, ctx = {}) {
       const e = s.toLowerCase().indexOf('</script', p);
       const c = s.slice(p, e < 0 ? s.length : e);
       if (!a.src && (!a.type || /javascript|module|babel/i.test(a.type))) {
-        scripts.push({ c, l: line(p) });
+        scripts.push({ c: unmark(c), l: line(p) });
       }
       p = e < 0 ? s.length : e;
       re.lastIndex = p;
     } else if (/^style$/i.test(n) && !m[4]) {
       const e = s.toLowerCase().indexOf('</style', p);
+      styles.push(unmark(s.slice(p, e < 0 ? s.length : e)));
       p = e < 0 ? s.length : e;
       re.lastIndex = p;
     } else if (!m[4] && !VOID.test(n)) {
@@ -255,7 +271,7 @@ export function scanHtml(src, ctx = {}) {
   if (p < s.length) {
     txt(s.slice(p));
   }
-  return { els, scripts, inc, scr, alts, lines: src.split('\n').length };
+  return { els, scripts, styles, inc, scr, alts, lines: src.split('\n').length };
 }
 
 const lineAt = (s, i) => {

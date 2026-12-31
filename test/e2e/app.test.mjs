@@ -14,6 +14,7 @@ const HTML = path.join(ROOT, 'dist/codecutaway.html');
 /** 確認する画面。[タブ, 画面] */
 const VIEWS = [
   ['構造', '構造図'],
+  ['構造', '画面イメージ'],
   ['構造', 'シーケンス図'],
   ['構造', '影響調査'],
   ['構造', '依存関係図'],
@@ -301,6 +302,49 @@ describe('ブラウザーでの操作', () => {
       await p.click('.nd.sel');
     }
     assert.match(await p.innerText('.detail'), /情報が含まれていません/);
+    await p.close();
+  });
+
+  it('画面イメージで、入力欄を選択して送信先を表示し、条件によって変わる表示を切り替える', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'package.json': '{"dependencies":{"vue":"3"}}',
+          'main.py':
+            'from fastapi import FastAPI\napp = FastAPI()\n\n@app.post("/api/items")\ndef add(body: dict):\n    return body\n',
+          pages: {
+            'Item.vue': `<script setup>
+import { reactive, ref } from 'vue'
+const form = reactive({ itemName: '' })
+const failed = ref(false)
+const save = () => fetch('/api/items', { method: 'POST', body: JSON.stringify(form) })
+</script>
+<template><main class="item"><h1>品目</h1><p v-if="failed">登録できません。</p>
+<label>品目名 <input v-model="form.itemName" maxlength="20"></label><button @click="save">登録</button></main></template>
+<style scoped>.item h1 { color: rgb(1, 2, 3) }</style>`,
+          },
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    await p.click('.side .list button');
+    const frame = p.frameLocator('.scf');
+    assert.equal(await frame.locator('h1').evaluate((e) => getComputedStyle(e).color), 'rgb(1, 2, 3)');
+    await frame.locator('input').click();
+    const pane = await p.innerText('.detail');
+    assert.match(pane, /品目名/);
+    assert.match(pane, /桁数の上限\s*20/);
+    assert.match(pane, /POST \/items\s*本文の項目：itemName/);
+
+    assert.equal(await frame.locator('p').count(), 0);
+    await p.click('.detail summary >> text=/^条件によって変わる表示/');
+    await p.check('.detail .scs input');
+    assert.equal(await frame.locator('p').innerText(), '登録できません。');
+
+    await p.click('.center .bar >> text=/^項目一覧/');
+    assert.match(await p.innerText('.center table'), /入力\s*品目名\s*文字/);
     await p.close();
   });
 

@@ -3175,3 +3175,63 @@ dialog.lic pre {
   outline: 2px solid var(--bd);
   outline-offset: 1px;
 }
+
+/* 画面イメージ */
+.scb {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+.scf {
+  display: block;
+  border: 0;
+  outline: 1px solid var(--line);
+  background: Canvas;
+  color-scheme: light;
+  transform-origin: 0 0;
+}
+.scn {
+  margin: 0;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--pane2);
+}
+.scd {
+  overflow: auto;
+  padding: 10px 14px 24px;
+}
+.scd h3 {
+  margin: 14px 0 4px;
+  font-size: 12.5px;
+}
+.scd dl {
+  margin: 6px 0;
+}
+.scr {
+  display: grid;
+  grid-template-columns: 7.5em 1fr;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line2);
+}
+.scr dt {
+  color: var(--tx2);
+}
+.scr dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scs {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+.scs li {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.scs select {
+  max-width: 100%;
+}

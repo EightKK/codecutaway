@@ -37,11 +37,12 @@ const node = (n) => ({
 
 /** ソースコード、SQL、コメントを除いた解析結果。元の解析結果は変更しない。 */
 export function withoutSource(r) {
-  const { nodes, issues, cls, val, diag, ...rest } = { ...r, files: {} };
+  const { nodes, issues, cls, val, diag, screens, ...rest } = { ...r, files: {} };
   const methods = val && Object.fromEntries(Object.entries(val.m).map(([k, { sy, ...m }]) => [k, m]));
   return {
     ...mask(rest),
     nosrc: 1,
+    ...(screens ? { screens } : {}),
     nodes: nodes.map(node),
     issues: issues.map(message),
     cls: cls && Object.fromEntries(Object.entries(cls).map(([k, c]) => [k, { ...c, d: '' }])),
