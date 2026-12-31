@@ -1,18 +1,26 @@
 // HTML・JSP・Thymeleaf の画面を、画面の再現に使用する要素の木に変換する。形式は src/front/screen/index.js の結果と同じ。
 
+import { includeOf, included, insertOf, layouts, sharedTiles, tagFile } from './web-layout.js';
+import { pathIn } from './web-path.js';
+import { isJava, javaExpr, nest, scriptVars } from './web-scriptlet.js';
+import { composite, loopEnv } from './web-composite.js';
+import { fixedList, tagOf } from './web-tags.js';
+
 const SKIP =
-  /^(script|noscript|style|link|meta|base|title|head|c:set|c:remove|fmt:set\w*|fmt:bundle|jsp:(use|set)\w*|s:set|s:push|form:errors|s:(fielderror|actionerror|actionmessage|head|token)|html:(errors|messages|base)|tiles:\w+|sitemesh:\w+)$/i;
-const LOOP = /^(c:foreach|c:fortokens|s:iterator|logic:iterate|ui:repeat|display:table)$/i;
-const WHEN = /^(c:if|c:when|s:if|s:elseif|logic:\w+|sec:authorize|stripes:layout-render)$/i;
-const ELSE = /^(c:otherwise|s:else)$/i;
-const VALUE = /^(c:out|s:property|bean:write|fmt:format\w+|jsp:getproperty|display:column)$/i;
+  /^(script|noscript|style|link|meta|base|title|head|noframes|c:(set|remove|param)|fmt:(set\w*|bundle|param|requestencoding)|spring:(argument|param|bind|hasbinderrors|htmlescape)|jsp:(usebean|setproperty|params?|attribute|directive\.(page|taglib|tag|attribute|variable)|output|declaration|scriptlet|expression)|s:(set|push|param|bean|generator|append|merge|subset|sort|debug|token|head|i18n)|form:errors|s:(fielderror|actionerror|actionmessage)|sx:(head|bind)|html:(errors|messages|base|javascript|xhtml)|stripes:(messages|errors|param|layout-component-?)|tiles:(import|use|put|add|define)\w*|decorator:(head|usepage)|f:(validat|convert|ajax|param|attribute|metadata|loadbundle|setproperty)\w*|[hp]:(message|messages|growl|head|outputscript|outputstylesheet|ajaxstatus|ajax)|ui:(param|remove))$/i;
+const LOOP = /^(c:foreach|c:fortokens|s:iterator|logic:iterate|nested:iterate|ui:repeat|jsp:each)$/i;
+const WHEN =
+  /^(c:if|c:when|s:if|s:elseif|jsp:if|jsp:elseif|logic:(?!iterate|redirect|forward)\w+|sec:authorize|shiro:\w+)$/i;
+const ELSE = /^(c:otherwise|s:else|jsp:else)$/i;
+const VALUE =
+  /^(c:out|s:property|s:date|bean:write|nested:write|fmt:format\w+|jsp:getproperty|spring:(transform|eval)|h:output(text|format))$/i;
 const MESSAGE = /^(bean:message|fmt:message|spring:message|s:text)$/i;
 const MAX = 6000;
 /** 普段の画面には表示されない条件（エラーの表示と、データがない場合の表示）か。 */
 const rare = (t) =>
   /err|エラー|fail|invalid/i.test(t) ||
   /\bempty\s|isEmpty\(|==\s*null|(size\(\)|length|length\(\w+\))\s*(==|eq)\s*0/i.test(
-    t.replace(/(\bnot|!)\s*(empty\s|#?\w+\.isEmpty\()/g, ' '),
+    t.replace(/(\bnot|!)\s*(empty\s|#?[\w.]+\.isEmpty\()/g, ' '),
   );
 
 export function webScreens(cx) {
@@ -27,8 +35,10 @@ export function webScreens(cx) {
     return no.get(p);
   };
   const list = {};
+  // ほかの画面から読み込まれる部品は、読み込む側の画面の中に表示する
+  const used = new Set([...sharedTiles(cx), ...cx.edges.filter((e) => e.k === 'child').map((e) => e.t)]);
   for (const q of P.values()) {
-    if (idx.get(q.id)?.k !== 'page') {
+    if (idx.get(q.id)?.k !== 'page' && (used.has(q.id) || !/\.(jspx?|xhtml)$/i.test(q.f.path))) {
       continue;
     }
     try {
@@ -47,46 +57,39 @@ export function webScreens(cx) {
 const attr = (a, ...names) => names.map((n) => a[n]).find((v) => v !== undefined);
 const th = (a, n) => attr(a, 'th:' + n, 'data-th-' + n);
 
-/** 式の中の、項目を表す部分（lot.lotNo など）。 */
-export function pathIn(e) {
-  const s = e
-    .replace(/#?\w+[:.]\w+\(/g, '(')
-    .replace(/\b(empty|not|and|or|eq|ne|lt|gt|le|ge|null|true|false|new)\b/g, ' ')
-    .replace(/'[^']*'|"[^"]*"/g, ' ');
-  const l = [...s.matchAll(/[A-Za-z_][\w]*(?:\??\.[A-Za-z_]\w*|\[[^\]]*\])*/g)].map((m) => m[0]);
-  const x = l.find((y) => /[.[]/.test(y)) || l[0];
-  return x ? x.replace(/\[(\w+)\]|\[[^\]]*\]/g, (z, k) => (k && !/^\d+$/.test(k) ? '.' + k : '')).split(/\??\./) : [];
-}
-
 function pageOf(cx, q, fileNo) {
   const os = [];
   const ids = new Map();
-  const st = { cx, fileNo, os, ids, chains: [], count: 0, css: new Set(), style: [], over: false };
-  const kids = childrenOf(q);
-  const top = kids.get(null) || [];
-  const html = top.find((x) => /^(html|html:html)$/i.test(x.n || ''));
-  // レイアウトの指定（Thymeleaf の layout:decorate）がある場合は、レイアウトの中に画面の部分を配置する
-  const deco = html && attr(html.a, 'layout:decorate', 'layout:decorator', 'data-layout-decorate');
-  const env = { q, kids, vars: new Map(), obj: null, d: 0, parts: null };
-  let base = env;
-  const lay = deco && templateOf(cx, deco, q);
-  if (lay) {
-    const parts = new Map();
-    for (const x of q.els) {
-      const f = x.n && attr(x.a, 'layout:fragment', 'data-layout-fragment');
-      if (f) {
-        parts.set(f, { x, env });
-      }
-    }
-    head(st, q);
-    base = { ...env, q: lay.q, kids: childrenOf(lay.q), parts };
-  }
-  head(st, base.q);
-  const root = base.kids.get(null) || [];
-  const h = root.find((x) => /^(html|html:html)$/i.test(x.n || ''));
-  const inHtml = h ? base.kids.get(h) || [] : root;
-  const body = inHtml.find((x) => /^body$/i.test(x.n || ''));
-  const k = nodes(st, body ? base.kids.get(body) || [] : inHtml, base);
+  const st = {
+    cx,
+    fileNo,
+    os,
+    ids,
+    chains: [],
+    count: 0,
+    css: new Set(),
+    style: [],
+    over: false,
+    nodes,
+    element,
+    split,
+    include: included,
+  };
+  const env = {
+    q,
+    kids: childrenOf(q),
+    vars: new Map(),
+    lits: new Map(),
+    ins: new Map(),
+    obj: null,
+    d: 0,
+    parts: null,
+  };
+  head(st, q);
+  // 共通のレイアウトがある場合は、レイアウトの中に画面の内容を配置する
+  const base = layouts(st, q, env);
+  const { h, body, l } = bodyOf(base);
+  const k = nodes(st, l, base);
   if (!k.some(visible)) {
     return null;
   }
@@ -108,27 +111,56 @@ function pageOf(cx, q, fileNo) {
     ...(st.style.length ? { st: st.style } : {}),
   };
 }
+/** 画面の本文（body の中）の要素の一覧。 */
+export function bodyOf(env) {
+  const root = env.kids.get(null) || [];
+  const down = (l) => {
+    const h = l.find((x) => /^(html|html:html|jsp:root|f:view)$/i.test(x.n || ''));
+    return h ? { h: /html/i.test(h.n) ? h : null, l: env.kids.get(h) || [] } : { l };
+  };
+  let { h, l } = down(root);
+  if (h || l !== root) {
+    const r = down(l);
+    h = r.h || h;
+    l = r.l;
+  }
+  // タグの中に body がある場合（<s:head/> や <c:if> の後など）にも対応する
+  const body = l.find((x) => /^(body|h:body)$/i.test(x.n || ''));
+  return { h, body, l: body ? env.kids.get(body) || [] : l };
+}
 const visible = (n) =>
   typeof n === 'string' || !n.n || /^(input|img|table|button|select|textarea)$/i.test(n.n) || (n.k || []).some(visible);
-const clean = (v) =>
+export const clean = (v) =>
   String(v)
     .replace(/\{[^}]*\}/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
 /** 要素ごとの、直下の要素の一覧。 */
-function childrenOf(q) {
+export function childrenOf(q) {
   if (!q.kids) {
     q.kids = new Map();
-    for (const x of q.els) {
-      (q.kids.get(x.up) || q.kids.set(x.up, []).get(x.up)).push(x);
+    const put = (x) => (q.kids.get(x.up) || q.kids.set(x.up, []).get(x.up)).push(x);
+    const marks = q.h.marks || [];
+    let m = 0;
+    q.els.forEach((x, i) => {
+      for (; m < marks.length && marks[m].at <= i; m++) {
+        put({ mark: 1, ...marks[m] });
+      }
+      put(x);
+    });
+    marks.slice(m).forEach((x) => put({ mark: 1, ...x }));
+    for (const [k, l] of q.kids) {
+      q.kids.set(k, nest(l));
     }
   }
   return q.kids;
 }
+/** 要素の直下の要素。スクリプトレットの条件と繰り返しは、要素自体が一覧を持つ。 */
+export const under = (env, x) => x.sub || env.kids.get(x) || [];
 
 /** スタイルの指定を集める。href はファイルを特定する前の URL。 */
-function head(st, q) {
+export function head(st, q) {
   st.style.push(...(q.h.styles || []));
   for (const x of q.els) {
     if (x.n && /^link$/i.test(x.n) && /stylesheet/i.test(x.a.rel || 'stylesheet')) {
@@ -139,16 +171,6 @@ function head(st, q) {
       }
     }
   }
-}
-
-/** テンプレートの指定（~{fragments/header :: menu} など）に対応する画面と、その中の部分の名前。 */
-function templateOf(cx, v, from) {
-  const m = /^\s*(?:~\{)?\s*([^:}]*?)\s*(?:::\s*([\s\S]*?))?\s*\}?\s*$/.exec(v);
-  const u = (m?.[1] || '').replace(/['"]/g, '');
-  const name = (m?.[2] || '').replace(/\s*\([\s\S]*$/, '').replace(/['"]/g, '');
-  const p = !u || u === 'this' ? from.f.path : cx.findPage(/\.\w+$/.test(u) ? u : u + '.html', from.f.path);
-  const q = p && cx.P.get(p);
-  return q ? { q, name } : null;
 }
 
 function nodes(st, l, env) {
@@ -202,6 +224,11 @@ function condition(x, n) {
   if (n === 'c:when') {
     return { t: bare(a.test || '') };
   }
+  if (a.rendered !== undefined && /^(h|p|ui|f):/.test(n)) {
+    return /^(true|false)$/.test(a.rendered)
+      ? null
+      : { t: a.rendered.replace(/^\s*#\{|\}\s*$/g, '').trim(), start: true };
+  }
   if (ELSE.test(n)) {
     return { t: 'それ以外' };
   }
@@ -210,7 +237,7 @@ function condition(x, n) {
       a.test ??
       a.access ??
       `${n.replace(/^\w+:/, '')} ${a.name || ''}${a.property ? '.' + a.property : ''} ${a.value || ''}`;
-    return { t: bare(t), start: n !== 's:elseif' };
+    return { t: bare(t), start: !/:elseif$/.test(n) };
   }
   const i = th(a, 'if');
   const u = th(a, 'unless');
@@ -222,7 +249,11 @@ function condition(x, n) {
 }
 
 /** 文字と式が混在する文字列を、文字と値に分ける。 */
-function split(st, s, env) {
+function split(st, src, env) {
+  const s = src.replace(
+    /[%$]?\{\s*getText\(\s*['"]?([\w.-]+)['"]?\s*(?:,\s*\{?([^{}()]*)\}?)?\s*\)\s*\}/g,
+    (z, k, a) => (a ? `{${a}}` : st.cx.T(k) || k),
+  );
   const o = [];
   let p = 0;
   for (const m of s.matchAll(/#\{([^{}]*)\}|\[?[[(]?\{([^{}]*)\}[\])]?\]?/g)) {
@@ -232,7 +263,8 @@ function split(st, s, env) {
     p = m.index + m[0].length;
     if (m[1] !== undefined) {
       const k = m[1].replace(/\(.*\)$/, '').trim();
-      o.push(st.cx.T(k) || k);
+      const t = st.cx.T(k) || (/^\w+\./.test(k) && st.cx.T(k.replace(/^\w+\./, '')));
+      o.push(t || (jsfOf(env.q) ? value(st, m[1], env) : k));
     } else {
       o.push(value(st, m[2], env));
     }
@@ -244,11 +276,25 @@ function split(st, s, env) {
 }
 const text = (st, s, env) => split(st, s, env);
 
+/** JSF の画面か。#{…} を、文言ではなく値として扱う。 */
+function jsfOf(q) {
+  q.jsf ??= q.els.some((x) => /^(h|ui|f):\w/.test(x.n || ''));
+  return q.jsf;
+}
+
 /** サーバーから渡される値。取得元は、値の名前と、画面を表示する API から求める。 */
 function value(st, e, env) {
-  const x = e.replace(/^@/, '').trim();
+  let x = e.replace(/^@/, '').trim();
+  if (isJava(x)) {
+    x = javaExpr(x);
+  }
   const p = pathIn(x);
-  const v = env.vars.get(p[0]);
+  // タグファイルの属性と、読み込む画面に渡す値
+  const lit = p[0] === 'param' ? p.join('.') : p.length === 1 ? p[0] : '';
+  if (env.lits.has(lit)) {
+    return env.lits.get(lit);
+  }
+  const v = env.vars.get(p[0]) || scriptVars(env.q).get(p[0]);
   const l = v ? [...v, ...p.slice(1)] : env.obj && /^\*/.test(e) ? [...env.obj, ...p] : [...p];
   if (/fn:length\(|\.size\(\)|#lists\.size\(/.test(x) && !/[=<>?]/.test(x)) {
     l.push('length');
@@ -277,13 +323,13 @@ function thText(st, v, env) {
     .map((x) => (typeof x === 'string' ? [...x.matchAll(/'([^']*)'/g)].map((m) => m[1]).join('') : x))
     .filter((x) => x !== '');
 }
-const pack = (l) => (l.length === 1 ? l[0] : l.length ? { x: l } : '');
+export const pack = (l) => (l.length === 1 ? l[0] : l.length ? { x: l } : '');
 
 function element(st, x, n, env) {
   const { cx } = st;
   const { q } = env;
   const a = x.a;
-  const kids = () => nodes(st, env.kids.get(x) || [], env);
+  const kids = () => nodes(st, under(env, x), env);
   if (SKIP.test(n)) {
     return [];
   }
@@ -295,20 +341,26 @@ function element(st, x, n, env) {
   if (part) {
     return element(st, part.x, part.x.n.toLowerCase(), part.env);
   }
+  const own = insertOf(st, x, n, env) || tagFile(st, x, n, env) || composite(st, x, n, env);
+  if (own) {
+    return own;
+  }
   // 一覧の繰り返しは、見本の1行だけを表示する
   const each = th(a, 'each');
   if (LOOP.test(n) || each) {
     const m = /^\s*(\w+)\s*(?:,\s*\w+\s*)?:\s*([\s\S]*)$/.exec(each || '');
     const name = m?.[1] || a.var || a.id;
-    const items = m?.[2] || a.items || a.value || a.name || a.list || '';
-    const vars = new Map(env.vars);
-    const from = pathIn(items);
-    if (name && from.length) {
-      vars.set(name, vars.get(from[0]) ? [...vars.get(from[0]), ...from.slice(1)] : from);
-    }
-    const e = { ...env, vars };
+    const items =
+      m?.[2] ||
+      a.items ||
+      a.value ||
+      a.list ||
+      [n === 'logic:iterate' && a.name, a.property].filter(Boolean).join('.') ||
+      a.name ||
+      '';
+    const e = loopEnv(env, name, items);
     if (!each) {
-      return nodes(st, env.kids.get(x) || [], e).map((c) => (c.n ? { ...c, r: 1 } : c));
+      return nodes(st, under(env, x), e).map((c) => (c.n ? { ...c, r: 1 } : c));
     }
     return plain(st, x, n, e).map((c) => (c.n ? { ...c, r: 1 } : c));
   }
@@ -317,108 +369,26 @@ function element(st, x, n, env) {
     return t ? [t] : [];
   }
   if (VALUE.test(n)) {
-    const v = a.value ?? [a.name, a.property].filter(Boolean).join('.');
+    const v = a.value ?? a.expression ?? [a.name, a.property].filter(Boolean).join('.');
     return v ? split(st, /\{/.test(v) || n === 'c:out' ? v : `{${v}}`, env) : [];
   }
-  if (
-    /^(c|s|logic|th|jsp|fmt|spring|sec|stripes|ui|layout|f):/.test(n) &&
-    !/^(s|stripes):(\w*field|\w+area|select|check\w*|radio\w*|password|hidden|file|submit|form|a|link|text|button|reset|label|date\w+)$/.test(
-      n,
-    )
-  ) {
+  if (n.includes(':') && !tagOf(n)) {
     return kids();
   }
   return plain(st, x, n, env);
 }
 
-/** 別のファイルを読み込む指定。{ v：指定、whole：要素自体を置き換えるか } を返す。 */
-function includeOf(cx, x, n, env) {
-  const a = x.a;
-  const v =
-    n === 'jsp:directive.include'
-      ? a.file
-      : n === 'jsp:include'
-        ? a.page
-        : /^(s:include|c:import)$/.test(n)
-          ? a.value || a.url
-          : n === 'ui:include'
-            ? a.src
-            : null;
-  if (v) {
-    const p = cx.findPage(v, env.q.f.path);
-    return p && cx.P.has(p) ? { q: cx.P.get(p), name: '', whole: true } : { q: null, whole: true };
-  }
-  for (const k of ['replace', 'insert', 'include']) {
-    const t = th(a, k);
-    if (t) {
-      const r = templateOf(cx, t, env.q);
-      return { ...(r || { q: null }), whole: k === 'replace' };
-    }
-  }
-  return null;
-}
-function included(st, x, inc, env) {
-  let k = [];
-  if (inc.q && env.d < 6) {
-    const kids = childrenOf(inc.q);
-    const e = { ...env, q: inc.q, kids, d: env.d + 1 };
-    head(st, inc.q);
-    if (inc.name) {
-      const id = inc.name.replace(/^#/, '');
-      const f = inc.q.els.find(
-        (y) =>
-          y.n &&
-          ((th(y.a, 'fragment') || '').replace(/\s*\(.*$/, '') === inc.name || y.a.id === id || y.n === inc.name),
-      );
-      k = f ? element(st, f, f.n.toLowerCase(), e) : [];
-    } else {
-      const down = (l) => {
-        const b = l.find((y) => /^(html|html:html|body)$/i.test(y.n || ''));
-        return b ? down(kids.get(b) || []) : l;
-      };
-      k = nodes(st, down(kids.get(null) || []), e);
-    }
-  }
-  if (inc.whole) {
-    return k;
-  }
-  return [
-    { n: x.n.toLowerCase(), l: x.l, f: st.fileNo(env.q.f.path), ...(x.a.class ? { c: clean(x.a.class) } : {}), k },
-  ];
-}
-
-/** 独自のタグに対応する、HTML の要素の名前と種類。 */
-const TAGS = [
-  [/^(form|sf|html|s|stripes):form$/, 'form'],
-  [/:(textarea)$/, 'textarea'],
-  [/:(select|combobox|doubleselect)$/, 'select'],
-  [/:(option)$/, 'option'],
-  [/:(checkbox|checkboxes|checkboxlist|multibox)$/, 'input', 'checkbox'],
-  [/:(radio|radiobutton|radiobuttons)$/, 'input', 'radio'],
-  [/:(submit|image)$/, 'input', 'submit'],
-  [/:(reset)$/, 'input', 'reset'],
-  [/:(button)$/, 'button'],
-  [/:(password)$/, 'input', 'password'],
-  [/:(file)$/, 'input', 'file'],
-  [/:(hidden)$/, 'input', 'hidden'],
-  [/:(textfield|input|text|datetimepicker|datefield)$/, 'input', 'text'],
-  [/:(label)$/, 'label'],
-  [/^(s:a|html:link|stripes:link|link:to|h:link)$/, 'a'],
-  [/^html:html$/, 'div'],
-  [/^html:img$/, 'img'],
-];
-
-function plain(st, x, n, env) {
+export function plain(st, x, n, env) {
   const { q } = env;
   const a = x.a;
   let tag = n;
   let type = n === 'input' ? (a.type || 'text').toLowerCase() : '';
   if (n.includes(':')) {
-    const t = TAGS.find(([re]) => re.test(n));
+    const t = tagOf(n);
     if (!t) {
-      return nodes(st, env.kids.get(x) || [], env);
+      return nodes(st, under(env, x), env);
     }
-    [, tag, type = ''] = t;
+    [tag, type] = t;
   }
   if (type === 'hidden') {
     return [];
@@ -426,7 +396,7 @@ function plain(st, x, n, env) {
   const f = st.fileNo(q.f.path);
   const o = { n: tag, l: x.l, f };
   const obj = th(a, 'object') ?? (/^(form|sf):form$/.test(n) ? (a.modelAttribute ?? a.commandName) : undefined);
-  let e = env;
+  let e = tag === 'table' && env.rows ? { ...env, rows: 0 } : env;
   if (obj) {
     e = { ...env, obj: pathIn(obj) };
   }
@@ -455,15 +425,20 @@ function plain(st, x, n, env) {
     out.type = type;
   }
   // 入力欄の項目名と、最初に表示する値
-  const fd = q.fields.find((z) => z.x === x);
+  const fd = env.field?.(x) || q.fields.find((z) => z.x === x);
   if (fd) {
-    o.i = { t: fd.lb || '', m: [`${q.f.path}:${x.l}`], ...(a.required !== undefined ? { q: 1 } : {}) };
+    o.i = { t: fd.lb || '', m: [`${fd.f || q.f.path}:${fd.l || x.l}`], ...(a.required !== undefined ? { q: 1 } : {}) };
   }
-  const bind = th(a, 'field') ?? a.path ?? (/^(s|html|stripes):/.test(n) ? (a.property ?? a.name) : undefined);
+  const bind =
+    th(a, 'field') ??
+    a.path ??
+    (/^(s|sx|html|nested|stripes):/.test(n) || tagOf(n)?.[2] ? (a.property ?? a.name) : undefined);
   const val = th(a, 'value');
   if (/^(input|select|textarea|option|button)$/.test(tag) && !/^(password|file)$/.test(type)) {
     if (val !== undefined) {
       out.value = pack(thText(st, val, e));
+    } else if (a.value !== undefined && /^\s*[#%]?\{[^{}]+\}\s*$/.test(a.value) && jsfOf(q)) {
+      out.value = value(st, a.value.replace(/^\s*[#%]?\{|\}\s*$/g, ''), e);
     } else if (a.value !== undefined) {
       out.value = pack(split(st, a.value, e));
     } else if (/^(checkbox|radio)$/.test(type)) {
@@ -477,15 +452,39 @@ function plain(st, x, n, env) {
     o.v = x.ev;
   }
   const tx = th(a, 'text') ?? th(a, 'utext');
-  const k = tx !== undefined ? thText(st, tx, e) : nodes(st, env.kids.get(x) || [], e);
+  const k = tx !== undefined ? thText(st, tx, e) : nodes(st, under(env, x), e);
+  if (/^(submit|reset)$/.test(type) && n.includes(':')) {
+    // ボタンの文言は、属性・メッセージのキー・タグの中の文字列のいずれかで指定する
+    const t = pack(k.filter((y) => typeof y === 'string' || !y.n));
+    out.value = (a.key && st.cx.T(a.key)) || out.value || t || (type === 'reset' ? 'Reset' : 'Submit');
+    k.length = 0;
+  } else if (/^(button|a|label)$/.test(tag) && n.includes(':') && !k.length && (a.value || a.label || a.key)) {
+    const v = a.value ?? a.label;
+    k.push(...((a.key && st.cx.T(a.key) && [st.cx.T(a.key)]) || (v ? split(st, v, e) : [])));
+    delete out.value;
+  }
   // 選択肢を属性で指定する書き方
-  const items = a.items ?? a.list;
-  if (tag === 'select' && items && !k.length) {
+  const items = a.items ?? a.list ?? a.collection;
+  let group = null;
+  const fixed = tag !== 'option' && fixedList(a.list ?? a.items);
+  if (fixed && tag === 'select') {
+    if (a.headerValue) {
+      k.unshift({ n: 'option', l: x.l, f, a: { value: a.headerKey || '' }, k: [a.headerValue] });
+    }
+    k.push(...fixed.map((y) => ({ n: 'option', l: x.l, f, a: { value: y.v }, k: [y.t] })));
+  } else if (fixed && /^(radio|checkbox)$/.test(type)) {
+    group = fixed.flatMap((y) => [
+      { ...o, a: { ...out, value: y.v } },
+      { n: 'label', l: x.l, f, k: [y.t, ' '] },
+    ]);
+  } else if (tag === 'select' && items && !k.length) {
     k.push(option(st, a, items, e, f, x.l));
-  } else if (/:(checkboxes|radiobuttons|checkboxlist|radio)$/.test(n) && items) {
-    k.push(option(st, a, items, e, f, x.l));
-  } else if (/:options$/.test(n)) {
-    return items ? [option(st, a, items, e, f, x.l)] : [];
+  } else if (/^(radio|checkbox)$/.test(type) && items && n.includes(':')) {
+    const { a: one, k: name } = option(st, a, items, e, f, x.l);
+    group = [
+      { ...o, r: 1, a: { ...out, ...one } },
+      { n: 'label', l: x.l, f, r: 1, k: name },
+    ];
   }
   if (Object.keys(out).length) {
     o.a = out;
@@ -496,14 +495,36 @@ function plain(st, x, n, env) {
   if (k.length) {
     o.k = k;
   }
-  // 項目名を属性で指定する Struts のタグは、項目名を一緒に表示する
-  const lb = /^s:/.test(n) && fd && (a.label || a.key);
-  return lb ? [{ n: 'label', l: x.l, f, c: 'label', k: [fd.lb, ' '] }, o] : [o];
+  // Struts 2 のタグは、項目名を一緒に表示する
+  if (/^s:/.test(n)) {
+    const lb = (fd || n === 's:label') && (a.label || a.key) ? fd?.lb || a.label || st.cx.T(a.key) || a.key : '';
+    return struts(group ? { n: 'span', l: x.l, f, k: group } : o, { lb, type, rows: env.rows, l: x.l, f });
+  }
+  return group || [o];
+}
+/** Struts 2 の入力欄とボタン。rows の場合は、フォームの表の1行にする。 */
+function struts(o, { lb, type, rows, l, f }) {
+  const el = (n, k, x = {}) => ({ n, l, f, ...x, k });
+  const box = type === 'checkbox' && o.n === 'input';
+  if (!rows) {
+    const t = el('label', [lb, ' '], { c: 'label' });
+    return !lb ? [o] : box ? [o, t] : [t, o];
+  }
+  if (/^(submit|reset)$/.test(type) || o.n === 'button') {
+    return [el('tr', [el('td', [o], { a: { colspan: '2', align: 'right' } })])];
+  }
+  if (!/^(input|select|textarea|label|span)$/.test(o.n)) {
+    return [o];
+  }
+  const t = lb ? [el('label', [box ? lb : `${lb}:`], { c: box ? 'checkboxLabel' : 'label' })] : [];
+  return [
+    el('tr', box ? [el('td', [o, ...t], { a: { colspan: '2' } })] : [el('td', t, { c: 'tdLabel' }), el('td', [o])]),
+  ];
 }
 /** 一覧から作る選択肢の、見本の1件。 */
-function option(st, a, items, e, f, l) {
+export function option(st, a, items, e, f, l) {
   const from = pathIn(items);
-  const col = a.itemLabel ?? a.listValue ?? a.property ?? '';
+  const col = a.itemLabel ?? a.listValue ?? a.labelProperty ?? a.label ?? a.property ?? '';
   const v = value(st, [...from, ...(col ? [col] : [])].join('.'), { ...e, obj: null });
   return { n: 'option', l, f, r: 1, a: { value: v }, k: [v] };
 }

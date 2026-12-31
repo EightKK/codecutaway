@@ -4,34 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { ROOT, analyzeFiles, analyzeFolder } from '../analyze.mjs';
+import { outline, screen } from '../screens.mjs';
 import { Values } from '../../src/value/index.js';
 
 const files = (o) => Object.entries(o).map(([p, text]) => ({ path: p, text }));
 const VUE = { 'package.json': '{"dependencies":{"vue":"3","axios":"1"}}' };
-
-/** 要素の木を、1行ずつの文字列にする。値は ＜取得元の項目＞ で表す。 */
-function outline(sc) {
-  const out = [];
-  const val = (v) =>
-    v?.x ? v.x.map(val).join('') : v?.o ? v.o.map((i) => `＜${sc.o[i].p.join('.') || sc.o[i].t}＞`).join('') : `${v}`;
-  const walk = (l, d) => {
-    for (const n of l || []) {
-      if (typeof n === 'string' || !n.n) {
-        out.push(' '.repeat(d) + (typeof n === 'string' ? n.trim() : val(n)));
-        continue;
-      }
-      const w = (n.w || []).map(([g, i]) => ` [${sc.w[g].c[i]}${sc.w[g].d === i ? '' : '：非表示'}]`).join('');
-      const v = n.a?.modelValue ?? n.a?.value;
-      const shown = v === undefined || v === '' || v === null ? '' : ` =${val(v)}`;
-      out.push(`${' '.repeat(d)}${n.n}${n.i ? ` 「${n.i.t}」` : ''}${shown}${w}`);
-      walk(n.k, d + 1);
-      Object.values(n.sl || {}).forEach((s) => walk(s, d + 1));
-    }
-  };
-  walk(sc.k, 0);
-  return out.filter((x) => x.trim());
-}
-const screen = (r, end) => Object.entries(r.screens.list).find(([k]) => k.endsWith(end))[1];
 
 describe('Vue の画面', () => {
   it('部品とスロットを展開し、条件・繰り返し・応答の項目を求める', async () => {

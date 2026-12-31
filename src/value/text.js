@@ -852,7 +852,7 @@ export const textMethods = {
         });
         break;
       case 'wid':
-        add({ k: e.rec ? 'resp' : 'input', t: e.n });
+        add({ k: e.rec ? 'resp' : 'input', t: e.n, ...(e.wk ? { wk: e.wk } : {}) });
         break;
       case 'alt':
         e.a.forEach(go);

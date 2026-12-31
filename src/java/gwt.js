@@ -1,9 +1,9 @@
 // GWT・SmartGWT の画面。部品のイベント、UiBinder、DataSource、HTTP の呼び出しを対応付ける。
+import { GWT_LIB as G, GWT_UI as UI } from '../common/gwt-lib.js';
 import { kids, ln, text, walk } from '../common/xml.js';
+import { gwtScreens } from './gwt-screen.js';
 
 const S = (o) => (o || '').split('/').pop().replace(/\$/g, '.');
-const G = /^com\/(google\/gwt|smartgwt)\//;
-const UI = /^com\/(google\/gwt\/user\/client\/ui\/|google\/gwt\/user\/cellview\/|smartgwt\/client\/widgets\/)/;
 const EVN = {
   Keyboard: 'キー入力',
   Mouse: 'マウス操作',
@@ -36,6 +36,9 @@ const EVN = {
   NodeClick: '項目のクリック',
   IconClick: 'アイコンのクリック',
 };
+/** GWT の画面の部品を返すインターフェース。 */
+const VIEW = /^com\/google\/gwt\/user\/client\/ui\/IsWidget$/;
+
 export function gwtUsed(J) {
   for (const c of J.classes.values()) {
     if (G.test(c.sup || '') || c.itf.some((i) => G.test(i))) {
@@ -144,8 +147,9 @@ export function gwtHandlers(J) {
   return { list: out, lam };
 }
 
-export function analyzeGwt({ J, orm, files, mNode, node, edges, issue, hostNode, handlers, msg, addVirtual, blank }) {
-  const cx = { J, orm, files, mNode, node, edges, issue, hostNode, handlers, msg, addVirtual, blank };
+/** opt：J・orm・files・mNode・node・edges・issue・hostNode・handlers・msg・addVirtual・blank・srcClass。 */
+export function analyzeGwt(opt) {
+  const cx = { ...opt, evOf: new WeakMap(), evn: EVN, uiH: [], dsf: new Map() };
   collectMessages(cx);
   collectClients(cx);
   collectLabels(cx);
@@ -181,13 +185,11 @@ function collectMessages(cx) {
         .sort((a, b) => b.path.length - a.path.length);
       const m = new Map();
       for (const f of p) {
-        for (const x of f.text.split('\n')) {
-          const q = /^\s*([\w.]+)\s*[:=]\s*(.*)$/.exec(x);
+        // 行末が \\ の場合は、次の行に続く
+        for (const x of f.text.replace(/\\\r?\n[ \t]*/g, '').split(/\r?\n/)) {
+          const q = /^\s*([^#!\s:=][^\s:=]*)\s*[:=]?\s*(.*)$/.exec(x);
           if (q && !m.has(q[1])) {
-            m.set(
-              q[1],
-              q[2].replace(/\\u([\da-f]{4})/gi, (z, h) => String.fromCharCode(parseInt(h, 16))),
-            );
+            m.set(q[1], unescape(q[2]));
           }
         }
       }
@@ -201,6 +203,13 @@ function collectMessages(cx) {
     }
   }
   Object.assign(cx, { C, http, navs, ui, comp, consts, E });
+}
+
+/** .properties のファイルのエスケープを、元の文字に変換する。 */
+function unescape(t) {
+  return t.replace(/\\(?:u([\da-f]{4})|(.))/gi, (z, h, c) =>
+    h ? String.fromCharCode(parseInt(h, 16)) : ({ n: '\n', t: '\t', r: '', f: '' }[c] ?? c),
+  );
 }
 
 /** クライアント側のクラスと画面を集める。 */
@@ -245,6 +254,7 @@ function collectClients(cx) {
   };
   const srcOf = (c) => {
     const n = [...c.methods].map((m) => mNode.get(m.id)).find((x) => x?.f);
+    const top = cx.srcClass?.get(c.name) || cx.srcClass?.get(c.name.split('$')[0]);
     return n
       ? {
           f: n.f,
@@ -255,7 +265,7 @@ function collectClients(cx) {
               .map((x) => x.l),
           ),
         }
-      : { f: null, l: 1 };
+      : { f: top?.path || `${c.name.split('$')[0]}.class`, l: top?.l || 1 };
   };
   // クライアント側のクラス
   const isClient = (c) => /(^|\/)client\//.test(c.name) || isSubX(C, c.name, UI);
@@ -274,7 +284,7 @@ function collectClients(cx) {
   for (const c of C.values()) {
     const top = c.name.split('$')[0];
     const ep = isSubX(C, c.name, EP);
-    if (!ep && !(isSubX(C, c.sup, UI) && !/\$\d+$/.test(c.name))) {
+    if (!ep && !((isSubX(C, c.sup, UI) || isSubX(C, c.name, VIEW)) && !/\$\d+$/.test(c.name))) {
       continue;
     }
     if (c.acc & 0x200) {
@@ -331,7 +341,14 @@ function collectClients(cx) {
       }
     }
   }
-  Object.assign(cx, { strs, compOf, ownerOf });
+  const uiOf = new Map();
+  const isUi = (o) => {
+    if (!uiOf.has(o)) {
+      uiOf.set(o, isSubX(C, o, UI));
+    }
+    return uiOf.get(o);
+  };
+  Object.assign(cx, { strs, compOf, ownerOf, isUi });
 }
 
 /** 項目の表示名を集める。 */
@@ -584,13 +601,16 @@ function collectEvents(cx) {
     }
     const lb = label(h.x.recv?.e, h.id) || strs(h.x.a[0]?.e)[0] || '';
     const F = fd(h.x.recv?.e);
-    evNode(
-      own,
-      h.ty,
-      lb,
-      n.f,
-      h.x.l,
-      h.ids.map((i) => split(i, F, lb)),
+    cx.evOf.set(
+      h.x,
+      evNode(
+        own,
+        h.ty,
+        lb,
+        n.f,
+        h.x.l,
+        h.ids.map((i) => split(i, F, lb)),
+      ),
     );
   }
   for (const c of C.values()) {
@@ -601,7 +621,9 @@ function collectEvents(cx) {
       }
       const ty = (/\/(\w+)Event;/.exec(m.d) || [])[1] || 'Click';
       for (const f of [].concat(a.a.value)) {
-        evNode(compOf(c.name), ty, ui[c.name + '.' + f] || f, mNode.get(m.id).f, mNode.get(m.id).l, [m.id]);
+        const { f: file, l } = mNode.get(m.id);
+        const ev = evNode(compOf(c.name), ty, ui[c.name + '.' + f] || f, file, l, [m.id]);
+        cx.uiH.push({ o: c.name, field: f, id: m.id, ev, ty });
       }
     }
   }
@@ -620,11 +642,18 @@ function collectEvents(cx) {
               .map((z) => z.id);
         const n = hostNode(id);
         if (ids.length && n) {
-          evNode(ownerOf(id), 'Click', strs(x.a[0]?.e)[0] || '', n.f, x.l, ids);
+          cx.evOf.set(x, evNode(ownerOf(id), 'Click', strs(x.a[0]?.e)[0] || '', n.f, x.l, ids));
         }
       }
     }
   }
+}
+
+/** ds.xml の valueMap（選択肢）。 */
+function valueMap(x) {
+  const m = kids(x, 'valueMap')[0];
+  const l = m && kids(m, 'value').map((v) => ({ v: v.a.ID ?? text(v).trim(), t: text(v).trim() || v.a.ID }));
+  return l?.length ? l : undefined;
 }
 
 /** SmartGWT の DataSource を集める。 */
@@ -799,6 +828,18 @@ function collectDataSources(cx) {
         ops[k] = { a: an.id, v: id };
       }
       dsx.set(d.ID, ops);
+      cx.dsf.set(d.ID, {
+        api: ops.fetch?.a,
+        fields: flds.map((x) => ({
+          name: x.a.name,
+          title: x.a.title,
+          type: x.a.type || 'text',
+          length: x.a.length,
+          required: x.a.required === 'true' ? true : undefined,
+          hidden: x.a.hidden === 'true' || x.a.type === 'sequence',
+          options: valueMap(x),
+        })),
+      });
     }
   }
   Object.assign(cx, { dsOps, DSN, dsOf, WR, dsx });
@@ -878,5 +919,5 @@ function collectRequests(cx) {
     }
   }
   // JSNI など、対応付けできないもの
-  return { http, navs, ui, evs, comp };
+  return { http, navs, ui, evs, comp, draw: (asyncM) => gwtScreens({ ...cx, asyncM }) };
 }

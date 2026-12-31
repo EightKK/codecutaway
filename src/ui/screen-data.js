@@ -21,8 +21,22 @@ export const screenOf = (id) => {
 };
 
 /** 分岐を切り替える単位。同じ箇所の条件は、まとめて切り替える。 */
-export const chainKey = (c) => `${c.f}:${c.l}`;
-export const shown = (sc, n, state) => (n.w || []).every(([g, i]) => (state.get(chainKey(sc.w[g])) ?? sc.w[g].d) === i);
+export const chainKey = (c) => `${c.f}:${c.l}${c.x === undefined ? '' : `:${c.x}`}`;
+const stateOf = (sc, g, state) => state.get(chainKey(sc.w[g])) ?? sc.w[g].d;
+/** 要素を表示するか。条件の3つ目の値が 1 の場合は、その分岐以外で表示する。 */
+export const shown = (sc, n, state) => (n.w || []).every(([g, i, not]) => (stateOf(sc, g, state) === i) === !not);
+/** タブやメニューを選択したときの、分岐の切り替え。開いているメニューなどを選択した場合は閉じる。 */
+export function toggle(sc, [g, i], state) {
+  const c = sc.w[g];
+  const v = stateOf(sc, g, state) === i && c.c.length === 1 ? -1 : i;
+  if (v === c.d) {
+    state.delete(chainKey(c));
+  } else {
+    state.set(chainKey(c), v);
+  }
+}
+/** 要素の表示の条件の一覧。 */
+export const condTexts = (sc, w) => (w || []).filter(([, , not]) => !not).map(([g, i]) => sc.w[g].c[i]);
 
 /** API が参照するテーブルのカラムのうち、項目と名前が一致するもの。4つ以上ある場合は、特定できないとみなす。 */
 function named(api, name) {
@@ -51,6 +65,12 @@ export function responseOf(api, path) {
     }
   }
   let r = { cols: [], txt: '' };
+  if (G.N.get(api)?.m === 'DS') {
+    // SmartGWT の DataSource は、項目の名前がカラムの名前を表す
+    r.cols = named(api, p0.at(-1) || '');
+    G.rsp.set(key, r);
+    return r;
+  }
   for (const p of tries) {
     if (!p.length || !V) {
       continue;
@@ -240,11 +260,14 @@ const TYPES = {
   hidden: '非表示',
 };
 export function kindOf(n) {
-  const t = String(n.a?.type ?? '');
+  const t = String(n.a?.['data-kind'] ?? n.a?.type ?? '');
   return TYPES[t] || KINDS.find(([re]) => re.test(n.n))?.[1] || '文字';
 }
 /** 選択肢。{ v, t } の一覧。 */
 export function optionsOf(sc, n) {
+  if (n.opt) {
+    return n.opt;
+  }
   const a = n.a || {};
   const l = a.items ?? a.options ?? a.data;
   if (Array.isArray(l)) {
@@ -279,13 +302,15 @@ function targets(id) {
   // 同じ行に複数の入力欄がある場合に備えて、項目名を付けた位置も登録する
   const at = (f, l, t) =>
     [`${f}:${l}`, `${f}:${l}\n${t}`].map((k) => m.get(k) || m.set(k, { rows: [], req: [] }).get(k));
+  // GWT の部品は、部品を設定するフィールド、または項目名で照合する
+  const at2 = (k) => [m.get(k) || m.set(k, { rows: [], req: [] }).get(k)];
+  const of = (x) =>
+    x.wk && (x.k === 'input' || x.k === 'resp') ? at2(x.wk) : x.k === 'input' && x.f ? at(x.f, x.l, x.t) : [];
   for (const r of updatesOf(id).rows) {
     for (const x of r.src) {
-      if (x.k === 'input' && x.f) {
-        for (const o of at(x.f, x.l, x.t)) {
-          if (!o.rows.includes(r)) {
-            o.rows.push(r);
-          }
+      for (const o of of(x)) {
+        if (!o.rows.includes(r)) {
+          o.rows.push(r);
         }
       }
     }
@@ -294,11 +319,9 @@ function targets(id) {
     for (const e of G.out.get(i)) {
       for (const [s, p, src] of (e.k === 'http' && e.rq) || []) {
         for (const x of src) {
-          if (x.k === 'input' && x.f) {
-            for (const o of at(x.f, x.l, x.t)) {
-              if (!o.req.some((y) => y.api === e.t && y.p === p && y.s === s)) {
-                o.req.push({ api: e.t, s, p });
-              }
+          for (const o of of(x)) {
+            if (!o.req.some((y) => y.api === e.t && y.p === p && y.s === s)) {
+              o.req.push({ api: e.t, s, p });
             }
           }
         }
@@ -311,10 +334,10 @@ function targets(id) {
 /** 入力欄の登録先。v-model を中継する部品では、外側の画面の箇所から順に探す。 */
 export function targetOf(id, n) {
   const m = targets(id);
-  const { web } = screenOf(id);
+  const { web, gw } = screenOf(id);
   const o = { rows: [], req: [] };
   for (const p of n.i?.m || []) {
-    const x = m.get(`${p}\n${n.i.t}`) || (web ? null : m.get(p));
+    const x = m.get(`${p}\n${n.i.t}`) || (web && !gw ? null : m.get(p));
     if (x) {
       return x;
     }

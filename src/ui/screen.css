@@ -662,6 +662,32 @@
     padding: 4px 8px;
     text-align: start;
   }
+  .cc-tabbar {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid #aaa;
+  }
+  .cc-tab {
+    padding: 4px 12px;
+    border: 1px solid #aaa;
+    border-bottom: 0;
+    background: #eee;
+  }
+  .cc-tabpane {
+    padding: 8px;
+  }
+  .cc-frames {
+    display: flex;
+    min-height: 480px;
+  }
+  .cc-frame {
+    overflow: auto;
+    border: 1px solid #bbb;
+  }
+  .cc-noframe {
+    padding: 8px;
+    color: #777;
+  }
   .cc-img {
     display: inline-flex;
     align-items: center;
@@ -688,7 +714,8 @@
   text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
   text-underline-offset: 3px;
 }
-.cc-hit {
+.cc-hit,
+.cc-sw {
   cursor: pointer;
 }
 .cc-over {

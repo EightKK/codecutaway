@@ -30,7 +30,16 @@ function defineLookup(cx) {
 
   const C = J.classes;
   const { xmls } = orm;
-  const conf = { ext1: '.do', pre1: '', ext2: '.action', prefix: [], suffix: [], tiles: new Map(), ctl: new Set() };
+  const conf = {
+    ext1: '.do',
+    pre1: '',
+    ext2: '.action',
+    prefix: [],
+    suffix: [],
+    tiles: new Map(),
+    decor: [],
+    ctl: new Set(),
+  };
   const navs = [];
   const fwd1 = new Map();
   const pointcuts = new Map();
@@ -603,12 +612,32 @@ function collectStruts1(cx) {
       }
     }
   }
+  // ---- SiteMesh
+  for (const { root } of [...roots('decorators'), ...roots('sitemesh')]) {
+    const dir = (root.a.defaultdir || '').replace(/\/$/, '');
+    for (const d of walk(root)) {
+      if (ln(d) === 'decorator' && d.a.page) {
+        const l = kids(d, 'pattern').map((p) => text(p).trim());
+        conf.decor.push({ u: `${dir}/${d.a.page.replace(/^\//, '')}`, p: l });
+      } else if (ln(d) === 'mapping' && d.a.decorator) {
+        conf.decor.push({ u: d.a.decorator, p: [d.a.path || '/*'] });
+      } else if (ln(d) === 'excludes') {
+        conf.decor.unshift({ u: '', p: kids(d, 'pattern').map((p) => text(p).trim()) });
+      }
+    }
+  }
   // ---- Tiles
   for (const { root } of roots('tiles-definitions')) {
     for (const d of walk(root)) {
       if (ln(d) === 'definition') {
         conf.tiles.set(d.a.name, {
           ex: d.a.extends,
+          u: d.a.path || d.a.page || d.a.template || d.a.templateExpression,
+          put: Object.fromEntries(
+            kids(d)
+              .filter((p) => /^put(-?attribute)?$/i.test(ln(p)) && p.a.name)
+              .map((p) => [p.a.name, p.a.value || p.a.content || text(p).trim()]),
+          ),
           l: [
             d.a.path,
             d.a.page,
@@ -640,6 +669,8 @@ function collectStruts2(cx) {
       if (k.a.name === 'struts.action.extension') {
         const e = (k.a.value || '').split(',')[0];
         conf.ext2 = e ? '.' + e : '';
+      } else if (k.a.name === 'struts.ui.theme') {
+        conf.theme = k.a.value;
       }
     }
   }
@@ -649,6 +680,7 @@ function collectStruts2(cx) {
       if (m) {
         conf.ext2 = m[1] ? '.' + m[1] : '';
       }
+      conf.theme ??= /^\s*struts\.ui\.theme\s*=\s*(\w+)/m.exec(f.text)?.[1];
     }
   }
   for (const { f, root } of S2) {

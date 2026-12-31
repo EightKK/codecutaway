@@ -48,6 +48,9 @@ export async function run(files, lib, progress = () => {}, opt = {}) {
   addDeclaredApis(cx);
   addPythonEntries(cx);
   addSpringEntries(cx);
+  if (cx.GW) {
+    cx.GW.screens = cx.guard('GWT の画面の再現', null, () => cx.GW.draw(cx.SE.asyncM));
+  }
   linkAspects(cx);
   linkMessages(cx);
   await prepareFront(cx);
@@ -220,6 +223,7 @@ async function prepareLinks(cx) {
           msg,
           addVirtual,
           blank: L.blank,
+          srcClass: cx.srcClass,
         }),
       )
     : null;

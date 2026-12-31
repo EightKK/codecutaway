@@ -9,6 +9,7 @@ import { runCode } from './step.js';
 export function defineSimulate(cx) {
   cx.simulate = simulate;
   cx.mk = mk;
+  cx.sq = 1;
   const { entOf, tableOf, recOf } = cx;
 
   function mk(t, extra) {
@@ -459,6 +460,11 @@ function defineConditions(mx) {
   info.ops.push = (o) => {
     o.c = nowCs();
     return Array.prototype.push.call(info.ops, o);
+  };
+  // 実行順の番号（画面の部品を組み立てる処理で使用する）
+  info.muts.push = (...l) => {
+    l.forEach((o) => (o.sq ??= mx.cx.sq++));
+    return Array.prototype.push.apply(info.muts, l);
   };
   mx.p = s0;
   const i1 = (o) => view.getInt8(o);

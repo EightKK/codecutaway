@@ -8,6 +8,7 @@ import { go } from './navigate.js';
 import { save } from './save.js';
 import {
   chainKey,
+  condTexts,
   colName,
   innerText,
   itemsOf,
@@ -18,6 +19,7 @@ import {
   screenOf,
   targetOf,
   textOf,
+  toggle,
 } from './screen-data.js';
 import { drawScreen } from './screen-draw.js';
 import { colLbl, condsOf, opNm, whereOf } from './updates.js';
@@ -63,7 +65,7 @@ export function screenTab(bodyEl, cur, focus) {
         { cls: 'empty' },
         (G.r.v || 0) < 7
           ? 'この解析結果には、画面イメージの情報がありません。フォルダを再度解析してください。'
-          : '画面イメージを表示できるのは、Vue・JSP・Thymeleaf・HTML の画面です。該当する画面のソースがありません。',
+          : '画面イメージを表示できるのは、Vue・JSP・Thymeleaf・HTML・GWT・SmartGWT の画面です。該当する画面のソースがありません。',
       ),
     );
     return;
@@ -81,17 +83,22 @@ export function screenTab(bodyEl, cur, focus) {
 function pages(cx, side) {
   const { q, id, focus } = cx;
   const all = G.r.nodes.filter((n) => screenOf(n.id)).sort((a, b) => ((a.route || a.f) < (b.route || b.f) ? -1 : 1));
+  // GWT の画面は、クラスの説明やウィンドウの見出しを名称として表示する
+  const name = (n) => (screenOf(n.id).gw && jp(n)) || title(n);
+  const at = (n) => (name(n) === title(n) ? n.route || n.f : `${title(n)}（${n.route || n.f.split('/').pop()}）`);
   const ls = h('div', { cls: 'list' });
   const draw = () => {
     const w = q.f.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const l = all.filter((n) => w.every((x) => `${title(n)} ${n.route || ''} ${n.f}`.toLowerCase().includes(x)));
+    const l = all.filter((n) =>
+      w.every((x) => `${name(n)} ${title(n)} ${n.route || ''} ${n.f}`.toLowerCase().includes(x)),
+    );
     ls.replaceChildren(
       ...l.map((n) =>
         h(
           'button',
           { cls: 'row2' + (n.id === id ? ' on' : ''), title: n.f, onclick: () => focus(n.id) },
-          h('span', null, title(n)),
-          h('small', null, n.route || n.f),
+          h('span', null, name(n)),
+          h('small', null, at(n)),
         ),
       ),
     );
@@ -235,6 +242,16 @@ function figure(cx) {
     (e) => {
       e.preventDefault();
       const x = hit(e.target);
+      // タブ・メニューの見出しは、選択した内容の表示に切り替える
+      const sw = e.target.nodeType === 1 && e.target.closest('.cc-sw');
+      if (sw) {
+        toggle(sc, sw.__cc.sw, q.state);
+        q.sel = x?.__cc || null;
+        cen.replaceChildren();
+        center(cx);
+        detail(cx);
+        return;
+      }
       select(cx, x?.__cc || null, x);
     },
     true,
@@ -294,7 +311,7 @@ function detail(cx) {
     if (n.i || n.n) {
       l.push(h('dl', null, row('ソース', place(cx, n))));
     }
-    const w = (n.w || []).map(([g, i]) => sc.w[g].c[i]);
+    const w = condTexts(sc, n.w);
     if (w.length) {
       l.push(
         h(
@@ -314,7 +331,7 @@ function detail(cx) {
     b.append(...l);
   } else {
     b.append(
-      h('h2', null, title(p)),
+      h('h2', null, sc.gw ? both(p) : title(p)),
       h('div', { cls: 'loc' }, p.route || p.f),
       h('p', { cls: 'sub' }, '画面の項目・値・ボタンを選択すると、登録先のカラムや、値の取得元を表示します。'),
     );
@@ -671,7 +688,7 @@ function flat(cx, x) {
       ),
     ],
     api: [...new Set(apis)],
-    cond: (x.w || []).map(([g, i]) => sc.w[g].c[i]),
+    cond: condTexts(sc, x.w),
     at: n.f === undefined ? '' : `${G.r.screens.files[n.f]}:${n.l}`,
   };
 }

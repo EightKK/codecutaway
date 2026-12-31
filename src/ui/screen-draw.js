@@ -4,6 +4,7 @@ import { libElement } from './screen-lib.js';
 import { addStyle, themeOf, utility } from './screen-style.js';
 import { G } from './model.js';
 import base from './screen.css';
+import gwt from './screen-gwt.css';
 
 const SVG =
   /^(svg|path|rect|circle|line|polyline|polygon|ellipse|g|defs|text|tspan|marker|use|pattern|clippath|lineargradient|stop)$/i;
@@ -41,6 +42,9 @@ export function drawScreen(doc, sc, st) {
   root.classList.toggle('cc-mark', st.mark);
   const theme = themeOf(screens.ui);
   addStyle(doc, base);
+  if (sc.gw) {
+    addStyle(doc, gwt);
+  }
   addStyle(doc, theme.css);
 
   const used = new Set();
@@ -84,6 +88,7 @@ export function drawScreen(doc, sc, st) {
   const image = (alt) => {
     const e = make('span', 'cc-img');
     e.textContent = textOf(sc, alt) || '画像';
+    e.title = e.textContent;
     return e;
   };
   const d = {
@@ -192,6 +197,9 @@ export function drawScreen(doc, sc, st) {
     if (n.i || n.v) {
       e.classList.add('cc-hit');
     }
+    if (n.sw) {
+      e.classList.add('cc-sw');
+    }
   }
 
   function html(n) {
@@ -249,7 +257,7 @@ export function drawScreen(doc, sc, st) {
     }
     const v = textOf(sc, a.value ?? a.modelValue);
     if (type === 'checkbox' || type === 'radio') {
-      e.checked = a.value === true || (type === 'radio' && a.checked === '');
+      e.checked = a.value === true || a.checked === '';
       return e;
     }
     if (/^(submit|button|reset)$/.test(type)) {

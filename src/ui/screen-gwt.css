@@ -1,0 +1,422 @@
+/*
+  GWT・SmartGWT の画面の再現に使用するスタイル。配色と大きさは、それぞれの標準のテーマに近い表示になるように独自に決めたもの。
+  解析したソースのスタイルを優先するため、すべて @layer に入れる。
+*/
+@layer lib {
+  body {
+    font-size: 13px;
+  }
+  :is(button, input, select, textarea) {
+    font: inherit;
+  }
+  .gwt-Button,
+  .gwt-SubmitButton,
+  .gwt-ResetButton,
+  .gwt-PushButton,
+  .gwt-ToggleButton {
+    margin: 0;
+    padding: 5px 7px;
+    border: 1px solid #bbb;
+    border-bottom-color: #a0a0a0;
+    border-radius: 3px;
+    background: linear-gradient(#fefefe, #e4e4e4);
+    font-size: small;
+    cursor: pointer;
+  }
+  :is(.gwt-Button, .sg-btn):disabled {
+    color: #888;
+  }
+  :is(
+    .gwt-TextBox,
+    .gwt-TextArea,
+    .gwt-PasswordTextBox,
+    .gwt-DateBox,
+    .gwt-SuggestBox,
+    .gwt-ListBox,
+    .gwt-IntegerBox,
+    .gwt-LongBox,
+    .gwt-DoubleBox
+  ) {
+    padding: 4px;
+    border: 1px solid #ccc;
+    border-top-color: #999;
+    font-size: 100%;
+  }
+  .gwt-Anchor,
+  .gwt-Hyperlink {
+    color: #15c;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .cc-img {
+    display: inline-block;
+    box-sizing: border-box;
+    max-width: 84px;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 1px 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .gwt-CheckBox,
+  .gwt-RadioButton,
+  .sg-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .gw-slot {
+    display: inline-block;
+    padding: 6px 10px;
+    border: 1px dashed #aaa;
+    color: #777;
+    font-size: 11px;
+  }
+  .gw-sep {
+    display: inline-block;
+  }
+  .gw-fill {
+    flex: 1;
+  }
+  .gw-space {
+    width: 10px;
+    height: 10px;
+  }
+  .gw-line {
+    align-self: stretch;
+    width: 1px;
+    min-height: 16px;
+    margin: 0 4px;
+    background: #bbb;
+  }
+  .gw-column,
+  .sg-column {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gw-row,
+  .sg-row {
+    display: flex;
+    align-items: flex-start;
+  }
+  .gw-dock {
+    min-height: 100%;
+  }
+  .gw-dock.gw-row {
+    align-items: stretch;
+    flex: 1;
+  }
+  .gw-center {
+    flex: 1;
+    min-width: 0;
+  }
+  .gw-dock > * {
+    overflow: auto;
+  }
+  .gw-dock > :is(.gw-north, .gw-south, .gw-east, .gw-west) {
+    flex: none;
+  }
+  .gw-head {
+    padding: 4px 8px;
+    background: #d0e4f6;
+    font-weight: bold;
+  }
+  .gw-field {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .gw-field > .label {
+    width: 100px;
+    flex: none;
+  }
+
+  /* タブ・メニュー・ツリー */
+  .gwt-TabBar {
+    display: flex;
+    gap: 6px;
+    padding-left: 6px;
+    background: #ccc;
+  }
+  .gwt-TabBarItem {
+    padding: 4px 8px;
+    border-radius: 3px 3px 0 0;
+    background: #ececec;
+    font-weight: bold;
+  }
+  .gwt-TabBarItem-selected {
+    background: #d0e4f6;
+  }
+  .gwt-TabPanelBottom {
+    padding: 6px;
+    border: solid #ccc;
+    border-width: 2px 1px 1px;
+    border-top-color: #d0e4f6;
+  }
+  .gwt-StackPanelItem {
+    padding: 4px 8px;
+    background: #d3def6;
+    border: 1px solid #bbb;
+    font-weight: bold;
+  }
+  .gw-stackbody {
+    padding: 4px;
+  }
+  .gw-menubar {
+    display: flex;
+    background: #e3e8f3;
+    border: 1px solid #ddd;
+  }
+  .gwt-MenuItem {
+    padding: 4px 10px;
+    white-space: nowrap;
+  }
+  .gw-menubox {
+    position: relative;
+    display: inline-block;
+  }
+  .gw-pop {
+    position: absolute;
+    z-index: 30;
+    top: 100%;
+    left: 0;
+    border: 1px solid #888;
+    background: #fff;
+    box-shadow: 2px 2px 5px rgb(0 0 0 / 30%);
+  }
+  .gw-menu .gw-pop {
+    top: 0;
+    left: 100%;
+  }
+  .gw-menu .gw-menubox {
+    display: block;
+  }
+  .gw-treeitem .gw-treeitem {
+    margin-left: 18px;
+  }
+  .gwt-TreeItem::before {
+    content: '▸ ';
+    color: #777;
+  }
+  .gw-disc {
+    font-weight: bold;
+  }
+  .gw-tri::before {
+    content: '▸ ';
+  }
+
+  /* ダイアログ */
+  .gw-mask {
+    position: fixed;
+    z-index: 100;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgb(0 0 0 / 20%);
+  }
+  .gw-dialog {
+    width: fit-content;
+    border: 6px solid #d0e4f6;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+  }
+  .gw-dialog > .Caption {
+    min-height: 1em;
+    padding: 2px 8px 6px;
+    background: #d0e4f6;
+    font-weight: bold;
+  }
+  .gw-dialogbody {
+    padding: 8px;
+  }
+
+  /* 表 */
+  .gw-grid {
+    overflow: auto;
+    background: #fff;
+  }
+  .gw-grid > table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .gw-grid :is(th, td) {
+    padding: 5px 10px;
+    border: 1px solid #ddd;
+    text-align: left;
+  }
+  .gw-grid th {
+    background: #f0f0f0;
+    font-weight: bold;
+    white-space: nowrap;
+  }
+  .gw-edit {
+    width: 100%;
+    border: 1px solid #ccc;
+  }
+  .gw-pager {
+    padding: 4px;
+    text-align: center;
+  }
+
+  /* SmartGWT */
+  .sg-VLayout,
+  .sg-HLayout,
+  .sg-DynamicForm,
+  .sg-ListGrid,
+  .sg-TabSet {
+    font-size: 11px;
+  }
+  .sg-column > .sg-row,
+  .sg-Label,
+  .sg-HTMLFlow {
+    font-size: 11px;
+  }
+  .sg-btn {
+    min-width: 100px;
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid #a7abb4;
+    border-radius: 3px;
+    background: linear-gradient(#fff, #dfe3ea);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .sg-ToolStrip {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 26px;
+    padding: 0 4px;
+    border: 1px solid #a7abb4;
+    background: linear-gradient(#f3f5f8, #d9dee7);
+  }
+  .sg-ToolStrip .sg-btn {
+    min-width: 0;
+    border-color: transparent;
+    background: none;
+  }
+  :is(input, select, textarea).sg-item,
+  .sg-btn {
+    box-sizing: border-box;
+  }
+  .sg-form {
+    border-spacing: 2px;
+    font-size: 11px;
+  }
+  .sg-ftitle {
+    text-align: right;
+    white-space: nowrap;
+    color: #333;
+  }
+  div.sg-ftitle {
+    text-align: left;
+  }
+  :is(input, select).sg-item {
+    width: 150px;
+    height: 22px;
+  }
+  :is(input, select, textarea).sg-item {
+    padding: 2px 4px;
+    border: 1px solid #a7abb4;
+    border-radius: 2px;
+    background: #fff;
+    font-size: 11px;
+  }
+  textarea.sg-item {
+    width: 150px;
+    height: 100px;
+  }
+  input.sg-item:is([type='checkbox'], [type='radio']) {
+    width: auto;
+    height: auto;
+  }
+  .sg-radio {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sg-date {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sg-date > .sg-item {
+    width: 90px;
+  }
+  .sg-cal {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #a7abb4;
+    border-top: 4px solid #c33;
+  }
+  .sg-ListGrid,
+  .sg-TreeGrid {
+    border: 1px solid #a7abb4;
+  }
+  :is(.sg-ListGrid, .sg-TreeGrid) :is(th, td) {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  :is(.sg-ListGrid, .sg-TreeGrid) th {
+    background: linear-gradient(#f3f5f8, #d9dee7);
+    font-weight: normal;
+  }
+  .sg-tabbar {
+    display: flex;
+    gap: 2px;
+    padding: 0 4px;
+    border-bottom: 1px solid #a7abb4;
+  }
+  .sg-tab {
+    padding: 4px 12px;
+    border: 1px solid #a7abb4;
+    border-bottom: 0;
+    border-radius: 3px 3px 0 0;
+    background: #dfe3ea;
+    font-size: 11px;
+  }
+  .sg-tab-selected {
+    margin-bottom: -1px;
+    padding-bottom: 5px;
+    background: #fff;
+  }
+  .sg-tabpane {
+    padding: 6px;
+    border: solid #a7abb4;
+    border-width: 0 1px 1px;
+    background: #fff;
+  }
+  .sg-section {
+    padding: 4px 8px;
+    border: 1px solid #a7abb4;
+    background: linear-gradient(#f3f5f8, #d9dee7);
+    font-size: 11px;
+    font-weight: bold;
+  }
+  .sg-Window,
+  .sg-Dialog {
+    min-width: 200px;
+    border: 1px solid #7a8296;
+    border-radius: 4px;
+    background: #fff;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 30%);
+  }
+  .sg-wintitle {
+    min-height: 1.4em;
+    padding: 4px 8px;
+    background: linear-gradient(#e6eaf2, #bfc8d9);
+    font-size: 11px;
+    font-weight: bold;
+  }
+  .sg-header {
+    padding: 4px 0;
+    font-size: 12px;
+    font-weight: bold;
+  }
+}

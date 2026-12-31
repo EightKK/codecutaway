@@ -1,5 +1,6 @@
 // HTML・JSP・Thymeleaf・jQuery などの画面の解析。
 import { base, isClassic, isLib, scanHtml } from './html.js';
+import { guessField, jsfField } from './web-tags.js';
 import { defineEvaluator, indexFunctions } from './web-eval.js';
 import { defineFormLookup, defineRequestFields } from './web-forms.js';
 import { defineEvents, finishWeb, linkEvents, linkMarkup, linkRequests } from './web-link.js';
@@ -117,7 +118,7 @@ function readTemplates(cx) {
   const label = (v) =>
     (v || '')
       .replace(/\[\[[^\]]*\]\]|\[\([^)]*\)\]/g, '')
-      .replace(/^#\{([^}(]+)(\(.*\))?\}$/, (z, k) => T(k.trim()) || k)
+      .replace(/^#\{([^}(]+)(\(.*\))?\}$/, (z, k) => T(k.trim()) || T(k.trim().replace(/^\w+\./, '')) || k)
       .replace(/^\{getText\((.*?)\)\}$/, (z, k) => T(k.replace(/['"]/g, '')) || k)
       .replace(/\{[^}]*\}/g, '')
       .replace(/[:：*※]\s*$/, '')
@@ -177,8 +178,8 @@ function readTemplates(cx) {
     // 項目
     const labels = new Map();
     for (const x of els) {
-      if (x.n && /^label$/i.test(x.n) && x.a.for) {
-        labels.set(x.a.for, label(textIn(x)));
+      if (x.n && /^(label|[hp]:outputlabel)$/i.test(x.n) && x.a.for) {
+        labels.set(x.a.for, label(textIn(x) || x.a.value));
       }
     }
     const near = (x) => {
@@ -266,13 +267,14 @@ function readTemplates(cx) {
       ) {
         nm = a.path || a.name || a.id;
         ty = n.split(':')[1];
+      } else if (guessField(n, a) || jsfField(n, a)) {
+        ({ n: nm, ty } = guessField(n, a) || jsfField(n, a));
       } else if (
         /:(input|field|text|select)\w*$/i.test(n) &&
         a.name &&
         !/^(c|fmt|x|sql|jsp|tiles|bean|logic):/.test(n)
       ) {
         nm = a.name;
-        ty = 'text';
       } else {
         continue;
       }

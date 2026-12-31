@@ -69,8 +69,8 @@ const listFiles = (dir) =>
     .filter((x) => x.isFile())
     .map((x) => path.join(x.parentPath, x.name));
 
-/** sources は、パッケージからのパスとソースの組。others は、そのほかのファイル。 */
-export async function analyzeJava(sources, others = {}) {
+/** sources は、パッケージからのパスとソースの組。others は、そのほかのファイル。stubs は、追加の宣言。 */
+export async function analyzeJava(sources, others = {}, stubs = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-java-'));
   try {
     const write = (base, files) =>
@@ -86,7 +86,7 @@ export async function analyzeJava(sources, others = {}) {
         ['-g', '-parameters', '-encoding', 'UTF-8', '-cp', classpath, '-d', path.join(dir, out), ...files],
         { stdio: ['ignore', 'ignore', 'pipe'] },
       );
-    compile('stubs', write('stub-src', STUBS), dir);
+    compile('stubs', write('stub-src', { ...STUBS, ...stubs }), dir);
     compile('target/classes', write('src/main/java', sources), path.join(dir, 'stubs'));
     return await analyzeFiles([
       ...Object.entries(sources).map(([name, text]) => ({ path: `src/main/java/${name}`, text })),
