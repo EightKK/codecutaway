@@ -51,7 +51,10 @@ function readFolder(dir, base = '') {
 }
 
 /** ファイルの一覧を解析する。files は [{ path, text }] または [{ path, bytes }]。 */
-export const analyzeFiles = (files) => run(files, lib, () => {}, { seen: {} });
+export const analyzeFiles = (files) => analyzeWith(files, {});
+
+/** 「解析の設定」などを指定して、ファイルの一覧を解析する。 */
+export const analyzeWith = (files, options) => run(files, lib, () => {}, { seen: {}, ...options });
 
 /** フォルダを解析する。 */
 export const analyzeFolder = (dir) => analyzeFiles(readFolder(path.join(ROOT, dir)));

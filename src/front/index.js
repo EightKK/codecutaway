@@ -9,8 +9,8 @@ import { defineCalls, defineHttp, defineRequestHelpers, expandRequests, linkCall
 import { findSeg, genVue, lineAt } from './sfc.js';
 import { defineEvaluator, defineReturns, defineSymbols, indexFunctions } from './symbols.js';
 
-export function analyzeFront({ files, prisma = [], libText, i18n, conf = {}, onProgress = () => {} }) {
-  const cx = { files, prisma, libText, i18n, conf, onProgress };
+export function analyzeFront({ files, prisma = [], defineTables, libText, i18n, conf = {}, onProgress = () => {} }) {
+  const cx = { files, prisma, defineTables, libText, i18n, conf, onProgress };
   loadSources(cx);
   findProjects(cx);
   buildAutoImports(cx);

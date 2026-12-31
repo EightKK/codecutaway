@@ -1,6 +1,7 @@
 // 解析を行う Web Worker。画面の表示を止めずに解析し、進捗を通知する。
 import { Parser, Language } from 'web-tree-sitter';
-import { decode, isArc, unzip } from './common/zip.js';
+import { expand } from './common/archive.js';
+import { decode, isArc } from './common/zip.js';
 import { run } from './link/index.js';
 
 self.onmessage = async (ev) => {
@@ -19,28 +20,10 @@ self.onmessage = async (ev) => {
     globalThis.__pgWasm = pgWasm;
     const pg = await import('libpg-query');
     await pg.loadModule();
-    const arc = files.filter((f) => isArc(f.path));
-    const bad = [];
-    for (const a of arc) {
-      say(`${a.path.split('/').pop()} を展開中`);
-      try {
-        const l = await unzip(a.buf, a.path);
-        const hasJsp = files.some((f) => /\.jspx?$/i.test(f.path) && !isArc(f.path));
-        for (const x of l) {
-          if (!(hasJsp && /\.(jspx?|jspf|js|html?|xml|properties|sql)$/i.test(x.path))) {
-            files.push({
-              path: x.path,
-              mtime: 0,
-              buf: x.buf.buffer.slice(x.buf.byteOffset, x.buf.byteOffset + x.buf.byteLength),
-            });
-          }
-        }
-      } catch (e) {
-        bad.push({ k: 'parse', m: `アーカイブを展開できません: ${e.message}`, f: a.path });
-      }
-    }
+    const { added, bad } = await expand(files, { say });
     const fs = files
       .filter((f) => !isArc(f.path))
+      .concat(added)
       .map((f) =>
         f.path.endsWith('.class')
           ? { path: f.path, test: f.test, mtime: f.mtime, bytes: new Uint8Array(f.buf) }
@@ -53,8 +36,7 @@ self.onmessage = async (ev) => {
                 .replace(/^\ufeff/, ''),
             },
       );
-    const r = await run(fs, { sqlParse: pg.parseSync, javaParser, pyParser, tsLib }, say, { conf, seen, unread });
-    r.issues.push(...bad);
+    const r = await run(fs, { sqlParse: pg.parseSync, javaParser, pyParser, tsLib }, say, { conf, seen, unread, bad });
     self.postMessage({ t: 'ok', r });
   } catch (e) {
     self.postMessage({ t: 'err', m: String(e?.stack || e) });

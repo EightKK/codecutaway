@@ -45,12 +45,38 @@ export function linkMethods(cx) {
 
 /** 1つのメソッドの呼び出しと、テーブルの操作を登録する。 */
 function linkMethod(cx, id, inf) {
-  const { J2, lnOf, edges, J, tables, nIdx, SYS, issue, dbEdge, colAdd, colsOf, ddl, db, calledIds, passed, orm } = cx;
+  const {
+    J2,
+    lnOf,
+    edges,
+    J,
+    tables,
+    tableId,
+    nIdx,
+    SYS,
+    issue,
+    dbEdge,
+    colAdd,
+    colsOf,
+    ddl,
+    db,
+    calledIds,
+    passed,
+    orm,
+  } = cx;
 
   const n = J2(id);
   if (!n) {
     return;
   }
+  /** 同じ名前のテーブルが複数のスキーマにあり、1つに決まらない場合に、「要確認」に表示する。 */
+  const unclear = (t, l) => {
+    const m = ddl.names.problem(t);
+    if (m) {
+      issue('table', m, { id: n.id, f: n.f, l });
+    }
+    return !!m;
+  };
   try {
     if (inf.pr) {
       delete n.x;
@@ -87,25 +113,30 @@ function linkMethod(cx, id, inf) {
           continue;
         }
         const b = q.toLowerCase().split('.').pop();
-        const tid = tables.get(b);
+        const tid = tableId(q);
         if (tid) {
           T.add(nIdx.get(tid).n);
         } else if (!SYS.test(b) && !inf.with && !q.includes('{?}')) {
-          issue('table', `テーブル「${q}」の定義が見つかりません。WITH 句で付けた名前の可能性があります。`, {
-            id: n.id,
-            f: n.f,
-            l: o.l,
-          });
+          if (!unclear(q, o.l)) {
+            issue('table', `テーブル「${q}」の定義が見つかりません。WITH 句で付けた名前の可能性があります。`, {
+              id: n.id,
+              f: n.f,
+              l: o.l,
+            });
+          }
         } else if (q.includes('{?}')) {
           issue('table', `実行時に決まるテーブル名です: ${q}`, { id: n.id, f: n.f, l: o.l });
         }
       }
-      if (cx.PY) {
-        for (const t of [...T]) {
-          if (!tables.has(t.toLowerCase())) {
-            T.delete(t);
-          }
+      const some = T.size;
+      for (const t of [...T]) {
+        if (!tables.has(t.toLowerCase())) {
+          unclear(t, o.l);
+          T.delete(t);
         }
+      }
+      if (some && !T.size) {
+        continue;
       }
       if (T.size) {
         cx.nOp++;
@@ -153,6 +184,8 @@ function linkMethod(cx, id, inf) {
           if (tid) {
             (inf.dbs ||= []).push({ l: s.l, op: x.op, e: null, c: s.c, n: n.id, t: [tid] });
             dbEdge(n, tid, x.op, s.l, !r.ok || (via && ss.length > 1));
+          } else {
+            unclear(x.t, s.l);
           }
         }
         for (const f of r.funcs) {
@@ -195,7 +228,12 @@ function linkMethod(cx, id, inf) {
     }
     for (const w of inf.cws) {
       const { k } = J.solve(w.v);
-      const cs = k.filter((x) => x[0] === 'C').map((x) => x.slice(2).split('.'));
+      const cs = k
+        .filter((x) => x[0] === 'C')
+        .map((x) => {
+          const i = x.lastIndexOf('.');
+          return [x.slice(2, i), x.slice(i + 1)];
+        });
       const own = w.t
         ? new Set(
             J.solve(w.t)

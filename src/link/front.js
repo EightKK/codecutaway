@@ -3,6 +3,12 @@ import { isClassic, isLib } from '../front/html.js';
 import { analyzeFront } from '../front/index.js';
 import { analyzeWeb } from '../front/web.js';
 import { isJinja, jinja } from '../python/link.js';
+import { hostOf, isExternal } from '../common/host.js';
+import { byCondition } from './conditions.js';
+
+const STATIC = /\.(json|png|jpe?g|svg|css|js|txt|html?|xml|md|ico|pdf|wasm)$/i;
+/** 絶対 URL の、ホストまでの部分を除く。 */
+const noHost = (u) => u.replace(/^https?:\/\/[^/]+|^\/\/[^/.]+\.[^/]+/, '');
 
 /** 画面側のファイルと設定を集める。 */
 export async function prepareFront(cx) {
@@ -102,6 +108,7 @@ async function analyzeScreens(fx) {
     W,
     GW,
     node,
+    ddl,
     tables,
     mkTable,
     nIdx,
@@ -153,6 +160,7 @@ async function analyzeScreens(fx) {
         analyzeFront({
           files: frontFiles,
           prisma: by(/\.prisma$/),
+          defineTables: (l) => ddl.names.defineAll(l),
           libText: lib.tsLib,
           i18n,
           conf: cfg,
@@ -377,19 +385,29 @@ function prepareMatch(fx) {
 
   /** 読み込んだソースに処理がない API（外部のサービス、サーバー側のソースを含めていない場合）。 */
   const hasEps = eps.length > 0 && !((proxies.length || javaFiles.length) && eps.every((e) => e.an.nt));
+  const external = (u) => isExternal(u, cfg.hosts);
+  /** パスが API と一致する、外部のホスト。自社のホストの場合は「解析の設定」に登録する必要があるため、診断で表示する。 */
+  const extHosts = new Map();
+  fx.cx.extHosts = extHosts;
   const extApi = (h, u, c) => {
+    if (external(u)) {
+      const p = noHost(u).split(/[?#]/)[0];
+      if (/^\/[^{]/.test(p) && match(p, h.m).some(([, g]) => !g)) {
+        const k = hostOf(u);
+        const o = extHosts.get(k) || extHosts.set(k, { h: k, n: 0, ex: [] }).get(k);
+        o.n++;
+        if (o.ex.length < 3 && !o.ex.includes(u)) {
+          o.ex.push(u);
+        }
+      }
+    }
     u = u.replace(/\{\?\}/g, '{x}');
-    const abs = /^https?:\/\/[^/{]*/.exec(u)?.[0] || '';
+    const abs = /^(https?:)?\/\/[^/{]*/.exec(u)?.[0] || '';
     const p = (abs + u.slice(abs.length).replace(/^\{[^}]*\}(?=\/)/, ''))
       .split(/[?#]/)[0]
       .replace(/\{[^}]*\}/g, (z) => (z === '{?}' ? '{x}' : z))
       .replace(/(.)\/$/, '$1');
-    if (
-      !p ||
-      p === '/' ||
-      /\.(json|png|jpe?g|svg|css|js|txt|html?|xml|md|ico|pdf|wasm)$/i.test(p) ||
-      !/[a-z0-9]/i.test(p.replace(/\{[^}]*\}/g, ''))
-    ) {
+    if (!p || p === '/' || STATIC.test(p) || !/[a-z0-9]/i.test(p.replace(/\{[^}]*\}/g, ''))) {
       return;
     }
     const id = `a:EXT ${h.m || 'ANY'} ${p}`;
@@ -507,12 +525,12 @@ function prepareMatch(fx) {
     best.sc = bs;
     return best;
   };
-  Object.assign(fx, { hasEps, extApi, wild, match });
+  Object.assign(fx, { hasEps, extApi, external, wild, match });
 }
 
 /** パラメーターで処理を分ける API の絞り込みと、画面を表示する API の処理を準備する。 */
 function prepareEntry(fx) {
-  const { issue, W, nIdx, edges, addApi, eps, C, mNode, ctx, SE, conf, match } = fx;
+  const { issue, W, nIdx, edges, addApi, eps, C, mNode, ctx, SE, conf, match, external } = fx;
 
   /** パラメーターで処理を分ける API を絞り込む。 */
   const byQuery = (r, qs) => {
@@ -557,11 +575,11 @@ function prepareEntry(fx) {
     }
     return df.length ? df : w.map(([e]) => [e, true]);
   };
-  const urlEps = (u0, m) => {
-    let [u, qs] = u0
-      .replace(/^https?:\/\/[^/]+/, '')
-      .split('#')[0]
-      .split('?');
+  const urlEps = (u0, m, h = { m }) => {
+    if (external(u0)) {
+      return [];
+    }
+    let [u, qs] = noHost(u0).split('#')[0].split('?');
     u = u
       .replace(/^\{[^}]*\}(?=\/)/, '')
       .replace(/;.*$/, '')
@@ -586,7 +604,7 @@ function prepareEntry(fx) {
       }
     }
     r = r.filter(([e]) => !/^\/\*{1,2}$/.test(e.p || '') || /\/\*$/.test(u));
-    return r.length ? byQuery(r, qs) : [];
+    return r.length ? byQuery(byCondition(r, u0, h), qs) : [];
   };
   // 画面を表示する API
   const viewEps = new Map();
@@ -699,7 +717,7 @@ function prepareEntry(fx) {
 
 /** 静的なリンクと、location による移動を対応付ける。 */
 function linkPages(fx) {
-  const { W, GW, edges, urlEps, seenV, epsOfPage } = fx;
+  const { W, GW, edges, urlEps, external, seenV, epsOfPage } = fx;
 
   /** 画面からの相対パスと、action を省略したフォームの送信先。 */
   const absU = (u, from, m) => {
@@ -746,6 +764,9 @@ function linkPages(fx) {
   for (const v of [...(W?.navs || []), ...(GW?.navs || [])]) {
     for (const u0 of v.u) {
       for (const u of absU(u0, v.from, null)) {
+        if (external(u)) {
+          continue;
+        }
         const r = urlEps(u, 'GET');
         if (r.length) {
           for (const [e, g] of r) {
@@ -793,7 +814,25 @@ function linkPages(fx) {
 
 /** 画面のリクエストを API に対応付ける。 */
 function linkRequests(fx) {
-  const { cx, issue, W, nIdx, edges, eps, ctx, stat, F, hasEps, extApi, seenH, match, byQuery, urlEps, absU } = fx;
+  const {
+    cx,
+    issue,
+    W,
+    nIdx,
+    edges,
+    eps,
+    ctx,
+    stat,
+    F,
+    hasEps,
+    extApi,
+    external,
+    seenH,
+    match,
+    byQuery,
+    urlEps,
+    absU,
+  } = fx;
 
   const late = [];
   const okG = new Set();
@@ -809,10 +848,14 @@ function linkRequests(fx) {
         continue;
       }
       for (const u of us) {
-        let r = urlEps(u, h.m);
+        if (external(u)) {
+          extApi(h, u, us.length > 1);
+          continue;
+        }
+        let r = urlEps(u, h.m, h);
         let g = 0;
         if (!r.length && h.m) {
-          r = urlEps(u, null);
+          r = urlEps(u, null, h);
           if (!h.form || r.every(([e]) => e.m !== 'ANY')) {
             g = 1;
           }
@@ -883,16 +926,32 @@ function linkRequests(fx) {
     for (let u of h.u) {
       u = u.replace(/\{\?\}/g, '{x}');
       const raw = u;
-      const abs = /^https?:\/\/(?!localhost|127\.|0\.0|\{)/.test(u);
-      u = u
-        .replace(/^https?:\/\/[^/]+/, '')
+      if (external(u)) {
+        if (h.open) {
+          continue;
+        }
+        if (h.sure || /^(https?:)?\/\/[^/]+\/[^/?#]+\/[^/?#]/.test(u)) {
+          extApi(h, raw, h.u.length > 1);
+        }
+        continue;
+      }
+      u = noHost(u)
         .split(/[?#]/)[0]
         .replace(/^\{[^}]*\}(?=\/)/, '')
         .replace(/(.)\/$/, '$1');
       if (!u.startsWith('/')) {
         continue;
       }
-      if (/^\/[^/]*$/.test(u) && !eps.some((e) => e.p === u) && !(h.sure && (!hasEps || abs))) {
+      // 1 階層の URL は、通信の処理と判定できる場合と、同じ URL の API がある場合だけを対象にする
+      const short = /^\/[^/]*$/.test(u);
+      if (short && !h.sure && !eps.some((e) => e.p === u)) {
+        continue;
+      }
+      if (u === '/' && hasEps && !eps.some((e) => e.p === u)) {
+        continue;
+      }
+      if (hasEps && /^\/(\{[^}]*\})+$/.test(u) && !match(u, h.m).some(([, loose]) => !loose)) {
+        issue('url', `リクエスト先の URL を特定できません: ${h.txt}`, { id: h.h, f: n?.f, l: h.l });
         continue;
       }
       let r = match(u, h.m);
@@ -914,7 +973,10 @@ function linkRequests(fx) {
       if (!r.length && h.open) {
         continue;
       }
-      if (!r.length && (!hasEps || abs)) {
+      if (short && !r.length && STATIC.test(u)) {
+        continue;
+      }
+      if (!r.length && !hasEps) {
         extApi(h, raw, h.u.length > 1);
         continue;
       }
@@ -937,6 +999,7 @@ function linkRequests(fx) {
         }
         continue;
       }
+      r = byCondition(r, raw, h);
       if (h.gp) {
         okG.add(h.gp);
       }

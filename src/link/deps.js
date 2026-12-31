@@ -1,15 +1,21 @@
 // クラスとファイルの間の、import・継承・型の参照。呼び出しは edges にあるため、ここには含めない。
 
-/** クラスファイルに記録された、ほかのクラスの名前。フィールドの型、引数、注釈、総称型の引数を含む。 */
+/** クラスファイルに記録された、ほかのクラスの名前。フィールドの型、引数、注釈、総称型の引数を含む。文字列の定数は対象にしない。 */
 function* namesIn(c) {
+  const names = function* (x) {
+    for (const m of x.matchAll(/L([\w$/\u0080-\uffff]+)[;<]/g)) {
+      yield m[1];
+    }
+  };
+  for (const x of c.types) {
+    yield* names(x);
+  }
   for (const x of c.cp.c) {
-    if (typeof x === 'string') {
-      for (const m of x.matchAll(/L([\w$/\u0080-\uffff]+)[;<]/g)) {
-        yield m[1];
-      }
-    } else if (x?.t === 7) {
+    if (x?.t === 7) {
       const s = c.cp.c[x.a];
-      if (s[0] !== '[') {
+      if (s[0] === '[') {
+        yield* names(s);
+      } else {
         yield s;
       }
     }

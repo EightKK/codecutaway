@@ -1,5 +1,6 @@
 // MyBatis・iBATIS・JPA・Hibernate・Spring Data・JDBC の対応付け。
 import { kids, ln, parseXml, text, walk } from '../common/xml.js';
+import { splitName } from '../sql/names.js';
 import { sigTypes } from './classfile.js';
 
 export const S = (o) => (o || '').split('/').pop().replace(/\$/g, '.');
@@ -65,18 +66,13 @@ function collectEntities(cx) {
     classes.some((c) => c.anns.some((a) => /SpringBootApplication$/.test(a.t))) ||
     files.some((f) => /(^|\/)application[^/]*\.(ya?ml|properties)$/.test(f.path));
   const T = ddl.tables;
-  const findT = (l) => {
+  const findT = (l, schema) => {
     for (const n of l) {
       if (n) {
-        const k = n
-          .replace(/["`[\]]/g, '')
-          .split('.')
-          .pop()
-          .toLowerCase();
-        for (const t of T.values()) {
-          if (t.name.toLowerCase() === k) {
-            return t;
-          }
+        const r = splitName(n);
+        const t = T.get(ddl.names.find(r.name, r.schema || schema));
+        if (t) {
+          return t;
         }
       }
     }
@@ -96,6 +92,8 @@ function collectEntities(cx) {
     const n = l.find(Boolean);
     return n && n.replace(/["`]/g, '').toLowerCase();
   };
+  /** 中間テーブルの名前。スキーマの指定がある場合は、同じ名前のテーブルと区別する。 */
+  const nameIn = (x) => (x?.a.name && x.a.schema ? ddl.names.ref(x.a.name, x.a.schema) : x?.a.name);
   const nms = (n) => (boot ? [snake(n), n] : [n, snake(n)]);
   const chain = (c) => {
     const l = [];
@@ -131,6 +129,7 @@ function collectEntities(cx) {
       cls: c.name,
       en,
       tn,
+      sch: A(src, /^Table$/)?.a.schema || e.a.schema || '',
       cand: tn
         ? [tn, snake(tn)]
         : PERS.test(e.t) && A(src, /^Entity$/)?.a.name
@@ -141,12 +140,12 @@ function collectEntities(cx) {
       np: /^(javax|jakarta)\/persistence\//.test(e.t) ? 0 : 1,
     });
   }
-  Object.assign(cx, { C, ent, bySimple, named, repo, xmls, findT, pick, nms, chain, A });
+  Object.assign(cx, { C, ent, bySimple, named, repo, xmls, findT, pick, nms, chain, A, nameIn });
 }
 
 /** hbm.xml の対応を集める。 */
 function collectHibernateXml(cx) {
-  const { C, ent, named, xmls } = cx;
+  const { C, ent, named, xmls, nameIn } = cx;
 
   // hbm.xml
   for (const { f, root } of xmls) {
@@ -166,6 +165,7 @@ function collectHibernateXml(cx) {
           cls: o,
           en: x.a['entity-name'] || S(o).split('.').pop(),
           tn: x.a.table || sup?.tn,
+          sch: x.a.schema || sup?.sch || root.a.schema || '',
           cand: [x.a.table || sup?.tn || S(o)],
           props: sup ? sup.props.slice() : [],
           hbm: f.path,
@@ -196,7 +196,7 @@ function collectHibernateXml(cx) {
                 as: 1,
                 many: 1,
                 cas: p.a.cascade,
-                jt: p.a.table,
+                jt: nameIn({ a: { name: p.a.table, schema: p.a.schema } }),
               });
             } else if (/^(component|composite-id|properties|join|natural-id)$/.test(n)) {
               props(p, /^(component|composite-id)$/.test(n) && p.a.name ? nm + '.' : pre);
@@ -223,7 +223,7 @@ function collectHibernateXml(cx) {
 
 /** エンティティの属性とカラムを対応付ける。 */
 function resolveFields(cx) {
-  const { classes, C, ent, bySimple, named, findT, pick, nms, chain, A } = cx;
+  const { classes, C, ent, bySimple, named, findT, pick, nms, chain, A, nameIn, ddl } = cx;
   cx.fieldOf = fieldOf;
   function fieldOf(o, n) {
     for (const k of chain(C.get(o))) {
@@ -234,16 +234,21 @@ function resolveFields(cx) {
     }
     return null;
   }
+  const lost = [];
   for (const E of ent.values()) {
-    const t = findT(E.cand);
-    E.t = t
-      ? t.name
-      : E.cand[0]
-          .replace(/["`[\]]/g, '')
-          .split('.')
-          .pop()
-          .toLowerCase();
+    const t = findT(E.cand, E.sch);
+    if (t) {
+      E.t = t.name;
+    } else {
+      const r = splitName(E.cand[0]);
+      lost.push([E, { name: r.name.toLowerCase(), schema: r.schema || E.sch }]);
+    }
     E.tab = t;
+  }
+  ddl.names.defineAll(lost.map((x) => x[1])).forEach((key, i) => {
+    lost[i][0].t = key;
+  });
+  for (const E of ent.values()) {
     bySimple.set(E.en, E);
     bySimple.set(E.cls.replace(/[/$]/g, '.'), E);
     if (!bySimple.has(S(E.cls))) {
@@ -309,7 +314,7 @@ function resolveFields(cx) {
               as: 1,
               many: /ToMany$|Element/.test(n) ? 1 : 0,
               cas: [].concat(rel.a.cascade || []).join(),
-              jt: A(x, /^JoinTable$/)?.a.name || A(x, /^CollectionTable$/)?.a.name,
+              jt: nameIn(A(x, /^JoinTable$/)) || nameIn(A(x, /^CollectionTable$/)),
               jm: n === 'ManyToMany' && !mb,
               doc,
             });

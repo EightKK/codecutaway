@@ -1,16 +1,24 @@
 // SQL Server の DDL を、PostgreSQL の構文に変換する。
+import { rawExpr } from './expr.js';
 
 const MS = [
   /^[ \t]*go[ \t]*;?[ \t]*$/im,
-  /\bcreate\s+table\s+(\S+\.)?\[/i,
-  /\bsp_(add|update)extendedproperty\b/i,
+  /\b(table|view|index|on)\s+(\S+\.)?\[/i,
+  /\bsp_((add|update)extendedproperty|rename)\b/i,
   /\bidentity\s*\(\s*\d+\s*,/i,
-  /\b(non)?clustered\b/i,
+  /\b(key|unique)\s+(non)?clustered\b|\b(non)?clustered\s+(columnstore\s+)?index\b/i,
   /\bvarchar\s*\(\s*max\s*\)/i,
+  /\bcreate\s+or\s+alter\b/i,
 ];
 
-/** SQL Server の DDL か。 */
-export const isMssql = (text) => !/\$\$|\blanguage\s+'?plpgsql/i.test(text) && MS.some((re) => re.test(text));
+/** SQL Server の DDL か。文字列とコメントの内容は、判定の対象にしない。 */
+export const isMssql = (text) => {
+  if (/\$\$|\blanguage\s+'?plpgsql/i.test(text)) {
+    return false;
+  }
+  const code = text.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (z) => (z[0] === "'" ? "''" : ' '));
+  return MS.some((re) => re.test(code));
+};
 
 const spaces = (z) => z.replace(/[^\n]/g, ' ');
 /** コメントを空白に、[名前] を小文字の "名前" に置き換える。文字の位置は変えない。 */
@@ -100,26 +108,87 @@ function column(x) {
     /\bunique\b/i.test(rest) ? 'unique' : '',
     /\bnot\s+null\b/i.test(rest) ? 'not null' : '',
     /\bidentity\b/i.test(rest) ? 'generated always as identity' : '',
+    defaultOf(m[4]),
+    checkOf(m[4]),
     ref ? `references ${name(ref[1])} ${ref[2] ? keys(ref[2]) : ''}` : '',
   ]
     .filter(Boolean)
     .join(' ');
 }
 
-const item = (x) => key(x) || (OTHER.test(x) ? null : column(x));
+/** 括弧で囲んだ式の全体。i は、開く括弧の位置。 */
+const paren = (s, i) => s.slice(i, closeAt(outline(s), i) + 1);
+/** 既定値。文字列、数値、または関数の呼び出し。 */
+function defaultOf(s) {
+  const m = /\bdefault\s*/i.exec(outline(s));
+  if (!m) {
+    return '';
+  }
+  const v = s.slice(m.index + m[0].length);
+  const q = /^(?:N?'(?:[^']|'')*'|[-+]?[\w.$@"]+)?/i.exec(v)[0];
+  return `default ${rawExpr(q + (v[q.length] === '(' ? paren(v, q.length) : ''))}`;
+}
+function checkOf(s) {
+  const m = /\bcheck\s*(?:not\s+for\s+replication\s*)?\(/i.exec(outline(s));
+  return m ? `check ${rawExpr(paren(s, m.index + m[0].length - 1))}` : '';
+}
+/** CHECK 制約の定義。 */
+const check = (x) => {
+  const m = re(String.raw`^(?:constraint\s+(${ID})\s+)?check\b`).exec(x);
+  return m && `${m[1] ? `constraint ${id(m[1])} ` : ''}${checkOf(x)}`;
+};
+const item = (x) => key(x) || check(x) || (OTHER.test(x) ? null : column(x));
 
-/** テーブルの変更。カラムとキーの追加、カラムの削除を対象にする。 */
+/** テーブルの変更。カラム・制約の追加と削除、カラムの型の変更を対象にする。 */
 function alter(table, body) {
-  const drop = /^drop\s+column\s+(?:if\s+exists\s+)?([\s\S]+)$/i.exec(body);
+  const to = (x) => `alter table ${table} ${x}`;
+  const drop = /^drop\s+([\s\S]+)$/i.exec(body);
   if (drop) {
-    return split(drop[1]).map((x) => `alter table ${table} drop column ${id(x)}`);
+    let kind = 'constraint';
+    return split(drop[1]).map((x) => {
+      const m = /^(?:(column|constraint)\s+)?(?:if\s+exists\s+)?([\s\S]+)$/i.exec(x);
+      kind = m[1]?.toLowerCase() || kind;
+      return to(`drop ${kind} ${id(re(`^${ID}`).exec(m[2])?.[0] || m[2])}`);
+    });
+  }
+  const change = re(String.raw`^alter\s+column\s+(${ID}\s+(?!add\b|drop\b)[\s\S]+)$`).exec(body);
+  if (change) {
+    const c = column(change[1]);
+    const [, name, type] = re(`^(${ID}) ("[^"]*")`).exec(c || '') || [];
+    return name
+      ? [
+          to(`alter column ${name} type ${type}`),
+          to(`alter column ${name} ${/\bnot\s+null\b/i.test(outline(change[1])) ? 'set' : 'drop'} not null`),
+        ]
+      : [];
   }
   const add = /^(?:with\s+(?:no)?check\s+)?add\s+([\s\S]+)$/i.exec(body);
-  return split(add?.[1] || '')
-    .map((x) => [key(x), x])
-    .map(([k, x]) => k || (OTHER.test(x) ? null : `column ${column(x)}`))
-    .filter((x) => x && x !== 'column null')
-    .map((x) => `alter table ${table} add ${x}`);
+  return split(add?.[1] || '').flatMap((x) => {
+    const df = re(String.raw`^(?:constraint\s+${ID}\s+)?(default\b[\s\S]*?)\s+for\s+(${ID})\s*$`).exec(x);
+    if (df) {
+      return [to(`alter column ${id(df[2])} set ${defaultOf(df[1])}`)];
+    }
+    const k = key(x) || check(x);
+    const c = !k && !OTHER.test(x) && column(x);
+    return k ? [to(`add ${k}`)] : c ? [to(`add column ${c}`)] : [];
+  });
+}
+
+/** sp_rename によるテーブル・カラム・インデックスの名前の変更。 */
+function rename(args) {
+  const l = split(args).map((x) => /'((?:[^']|'')*)'\s*$/.exec(x)?.[1] || '');
+  const path = [...l[0].matchAll(/\[([^\]]+)\]|"([^"]+)"|([^.\s]+)/g)].map((m) => id(m[1] || m[2] || m[3]));
+  const to = id(l[1] || '');
+  if (!path.length || !l[1]) {
+    return [];
+  }
+  if (/^column$/i.test(l[2] || '') && path.length > 1) {
+    return [`alter table ${path.slice(0, -1).slice(-2).join('.')} rename column ${path.at(-1)} to ${to}`];
+  }
+  if (/^index$/i.test(l[2] || '')) {
+    return [`alter index ${path.at(-1)} rename to ${to}`];
+  }
+  return /^(object)?$/i.test(l[2] || '') ? [`alter table ${path.slice(-2).join('.')} rename to ${to}`] : [];
 }
 
 /** 拡張プロパティの MS_Description を、論理名として使用する。 */
@@ -149,8 +218,10 @@ function property(args) {
 const HEAD = new RegExp(
   [
     String.raw`\bcreate\s+table\s+(?<table>${NAME})\s*\(`,
-    String.raw`\balter\s+table\s+(?<alter>${NAME})\s+(?=with\s+(?:no)?check\s+add\b|add\b|drop\s+column\b)`,
+    String.raw`\balter\s+table\s+(?<alter>${NAME})\s+(?=with\s+(?:no)?check\s+add\b|add\b|drop\b|alter\s+column\b)`,
     String.raw`\bcreate\s+(?<unique>unique\s+)?(?:(?:non)?clustered\s+)?index\s+(?<index>${ID})\s+on\s+(?<on>${NAME})\s*\(`,
+    String.raw`\bdrop\s+index\s+(?:if\s+exists\s+)?(?:(?<gone>${ID})\s+on\s+(?<from>${NAME})|(?<old>${NAME}))`,
+    String.raw`\bexec(?:ute)?\s+(?:${ID}\s*\.\s*)*"?sp_rename"?\s+(?<rename>)`,
     String.raw`\bdrop\s+(?<drop>table|view)\s+(?:if\s+exists\s+)?(?<dropped>${NAME})`,
     String.raw`\bexec(?:ute)?\s+(?:${ID}\s*\.\s*)*"?sp_(?:add|update)extendedproperty"?\s+(?<property>)`,
   ].join('|'),
@@ -203,6 +274,13 @@ function batch(text, line) {
       pg = [`create ${g.unique ? 'unique ' : ''}index ${id(g.index)} on ${table} ${keys(`(${body})`)}`];
     } else if (g.drop) {
       pg = [`drop ${g.drop} ${table}`];
+    } else if (g.gone) {
+      pg = [`alter table ${name(g.from)} drop constraint ${id(g.gone)}`];
+    } else if (g.old) {
+      const l = name(g.old).split('.');
+      pg = l.length > 1 ? [`alter table ${l[0]} drop constraint ${l[1]}`] : [];
+    } else if (g.rename !== undefined) {
+      pg = rename(body);
     } else {
       pg = property(body);
     }

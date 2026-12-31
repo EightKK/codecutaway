@@ -10,6 +10,7 @@ import { scanJava } from '../java/source.js';
 import { prepareSpring } from '../java/spring.js';
 import { annName, annText, shortType, simple, txOf } from './common.js';
 import { analyzeDdl } from '../sql/ddl.js';
+import { splitName } from '../sql/names.js';
 
 /** Java のクラスファイルとソースを解析する。 */
 export async function loadJava(cx) {
@@ -42,7 +43,7 @@ export async function loadJava(cx) {
   const di = guard('Spring の bean', { refs: new Map(), multi: new Map(), pseudo: new Map(), byName: new Map() }, () =>
     prepareBeans(classes, orm.xmls),
   );
-  const J = analyzeJava(classes, { ...orm, di });
+  const J = analyzeJava(classes, { ...orm, di, names: ddl.names });
 
   // Java のソース
   const srcClass = new Map();
@@ -368,7 +369,20 @@ export function addTables(cx) {
     return mNode.get(h);
   };
   const tables = new Map(); // 小文字の名前 → ノードID
+  /** 参照に対応するテーブルのノード ID。「スキーマ.名前」の形の参照にも対応する。 */
+  const tableId = (ref) => {
+    const id = tables.get(ref.toLowerCase());
+    if (id) {
+      return id;
+    }
+    const { name, schema } = splitName(ref);
+    return tables.get((ddl.names.find(name, schema) || (ddl.names.problem(name) ? ref : name)).toLowerCase());
+  };
   const mkTable = (t) => {
+    const ref = splitName(t.name);
+    if (ddl.names.problem(ref.name) && !ddl.names.find(ref.name, ref.schema)) {
+      return;
+    }
     if (tables.has(t.name.toLowerCase())) {
       const o = nIdx.get(tables.get(t.name.toLowerCase()));
       if (t.py) {
@@ -401,6 +415,7 @@ export function addTables(cx) {
       fks: t.fks || [],
       idx: t.idx || [],
       trg: t.trg || [],
+      ...(t.ck?.length ? { ck: t.ck } : {}),
       ...(t.fl ? { fl: 1 } : {}),
       ...(t.ud ? { ud: 1 } : {}),
       ...(t.view ? { vk: t.view, upd: t.upd || null, nodef: t.nodef ? 1 : 0 } : {}),
@@ -414,6 +429,10 @@ export function addTables(cx) {
     const missing = J.jooqTables.filter((t) => t.view && !ddl.tables.has(t.name.toLowerCase()));
     if (missing.length) {
       const all = [...ddl.tables.values()];
+      const quoted = (t) =>
+        t.schema && t.name.startsWith(t.schema + '.')
+          ? `"${t.schema}"."${t.name.slice(t.schema.length + 1)}"`
+          : `"${t.name}"`;
       for (const t of missing) {
         let d = null;
         if (t.viewSql) {
@@ -424,7 +443,7 @@ export function addTables(cx) {
               text:
                 all
                   .filter((x) => !x.view)
-                  .map((x) => `create table "${x.name}" (${x.cols.map((c) => `"${c.n}" text`).join(',')});`)
+                  .map((x) => `create table ${quoted(x)} (${x.cols.map((c) => `"${c.n}" text`).join(',')});`)
                   .join('\n') +
                 '\n' +
                 q,
@@ -455,7 +474,12 @@ export function addTables(cx) {
   for (const t of J.jooqTables) {
     const id = tables.get(t.name.toLowerCase());
     if (!id) {
-      mkTable({ name: t.name, comment: t.comment, cols: t.cols.map((c) => ({ n: c.n, ty: '', c: c.c })) });
+      mkTable({
+        name: t.name,
+        schema: t.schema,
+        comment: t.comment,
+        cols: t.cols.map((c) => ({ n: c.n, ty: '', c: c.c })),
+      });
     } else {
       const n = nIdx.get(id);
       if (!n.d) {
@@ -526,7 +550,7 @@ export function addTables(cx) {
       }
     }
   }
-  Object.assign(cx, { J2, tables, mkTable });
+  Object.assign(cx, { J2, tables, tableId, mkTable });
 }
 
 /** 名前で呼び出す SQL を、呼び出し元に対応付ける。 */

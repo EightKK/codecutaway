@@ -268,7 +268,7 @@ function board(cx, canvas) {
   if (alone.length) {
     bottom += main.length ? 22 : 0;
     board.append(
-      h('div', { cls: 'dgh', style: `left:${PAD}px;top:${bottom}px` }, `依存関係のない要素（${num(alone.length)}）`),
+      h('div', { cls: 'dpa', style: `left:${PAD}px;top:${bottom}px` }, `依存関係のない要素（${num(alone.length)}）`),
     );
     bottom += 28;
     const per = Math.max(1, Math.floor((Math.max(wide, canvas.clientWidth || 900) - PAD * 2 + 14) / (W + 14)));

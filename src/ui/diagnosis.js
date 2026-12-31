@@ -1,4 +1,5 @@
 // 解析結果の診断の画面と、「解析の設定」の入力。
+import { cleanHost } from '../common/host.js';
 import { canReanalyze, reanalyze } from './analyze.js';
 import { more } from './detail.js';
 import { h, num } from './dom.js';
@@ -42,7 +43,7 @@ export function diagTab() {
   const P = new Map((S.prevDiag || []).map((m) => [m.k, m]));
   const cmp = D.m.some((m) => P.has(m.k));
   const cf = G.r.conf;
-  const nc = (cf?.calls.length || 0) + (cf?.prefix.length || 0);
+  const nc = (cf?.calls.length || 0) + (cf?.prefix.length || 0) + (cf?.hosts?.length || 0);
   el.append(
     h(
       'section',
@@ -151,6 +152,43 @@ export function diagTab() {
             ),
           )
         : null,
+      c.hosts
+        ? h(
+            'table',
+            { cls: 't' },
+            h(
+              'tr',
+              null,
+              ['ホスト', 'リクエスト', 'URL の例', ''].map((x) => h('th', null, x)),
+            ),
+            c.hosts.map((x) =>
+              h(
+                'tr',
+                null,
+                h('td', null, h('code', null, x.h)),
+                h('td', null, num(x.n)),
+                h(
+                  'td',
+                  null,
+                  x.ex.map((u) => h('div', null, h('code', null, u))),
+                ),
+                h(
+                  'td',
+                  null,
+                  h(
+                    'button',
+                    {
+                      cls: 'btn',
+                      'aria-label': `${x.h} を設定に追加`,
+                      onclick: () => confDialog({ hosts: [x.h] }),
+                    },
+                    '設定に追加',
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null,
       c.rows?.length
         ? h(
             'details',
@@ -204,13 +242,13 @@ export function diagTab() {
       h(
         'p',
         null,
-        'API を呼び出す共通関数や、URL の先頭の置き換えを指定して、解析し直します。設定は、フォルダの名前ごとにこのブラウザに保存します。',
+        'API を呼び出す共通関数、URL の先頭の置き換え、自社のホストを指定して、解析し直します。設定は、フォルダの名前ごとにこのブラウザに保存します。',
       ),
       nc
         ? h(
             'p',
             null,
-            `この解析結果に使用した設定：API を呼び出す関数 ${num(cf.calls.length)} 件、URL の先頭の置き換え ${num(cf.prefix.length)} 件`,
+            `この解析結果に使用した設定：API を呼び出す関数 ${num(cf.calls.length)} 件、URL の先頭の置き換え ${num(cf.prefix.length)} 件、自社のホスト ${num(cf.hosts?.length || 0)} 件`,
           )
         : null,
       h('button', { cls: 'btn', onclick: () => confDialog() }, '解析の設定を開く'),
@@ -224,7 +262,11 @@ const how = (a) => (/^\d+$/.test(a) ? `${+a + 1} 番目の引数` : `引数の�
 export async function confDialog(init = {}) {
   const name = G.r.name;
   const old = (await getConf(name)) || G.r.conf || { calls: [], prefix: [] };
-  const C = { calls: old.calls.map((x) => ({ ...x })), prefix: old.prefix.map((x) => ({ ...x })) };
+  const C = {
+    calls: old.calls.map((x) => ({ ...x })),
+    prefix: old.prefix.map((x) => ({ ...x })),
+    hosts: (old.hosts || []).map((x) => ({ h: x })),
+  };
   for (const x of init.calls || []) {
     if (!C.calls.some((y) => y.fn === x.fn && y.u === x.u)) {
       C.calls.push(x);
@@ -233,6 +275,11 @@ export async function confDialog(init = {}) {
   for (const x of init.prefix || []) {
     if (!C.prefix.some((y) => y.from === x.from && y.to === x.to)) {
       C.prefix.push(x);
+    }
+  }
+  for (const x of init.hosts || []) {
+    if (!C.hosts.some((y) => y.h === x)) {
+      C.hosts.push({ h: x });
     }
   }
   const can = canReanalyze();
@@ -265,125 +312,164 @@ export async function confDialog(init = {}) {
     );
   const draw = () =>
     box.replaceChildren(
-      h('h3', null, 'API を呼び出す関数'),
-      h(
-        'p',
-        { cls: 'sub' },
-        '独自の共通関数で API を呼び出している場合に指定します。関数の名前は、ソースに書かれているとおり（例：callApi、http.send）に入力してください。',
-      ),
-      C.calls.length
-        ? h(
-            'table',
-            { cls: 't' },
-            h(
-              'tr',
-              null,
-              ['関数の名前', 'URL の渡し方', 'HTTP メソッド', 'URL の前に付ける文字列', ''].map((x) =>
-                h('th', null, x),
-              ),
-            ),
-            C.calls.map((x) => {
-              const isP = !/^\d+$/.test(x.u);
-              return h(
-                'tr',
-                null,
-                h('td', null, inp(x, 'fn', '関数の名前', 'callApi', '13em')),
-                h(
-                  'td',
-                  { style: 'white-space:nowrap' },
-                  h(
-                    'select',
-                    {
-                      cls: 'btn',
-                      'aria-label': 'URL の渡し方',
-                      onchange: (e) => {
-                        x.u = e.target.value === 'p' ? 'url' : e.target.value;
-                        draw();
-                      },
-                    },
-                    [
-                      ['0', '1 番目の引数'],
-                      ['1', '2 番目の引数'],
-                      ['2', '3 番目の引数'],
-                      ['p', 'プロパティ'],
-                    ].map(([v, t]) => h('option', { value: v, selected: isP ? v === 'p' : v === x.u }, t)),
-                  ),
-                  isP ? [' ', inp(x, 'u', 'プロパティの名前', 'url', '6em')] : null,
-                ),
-                h(
-                  'td',
-                  null,
-                  h(
-                    'select',
-                    {
-                      cls: 'btn',
-                      'aria-label': 'HTTP メソッド',
-                      onchange: (e) => {
-                        x.m = e.target.value;
-                      },
-                    },
-                    [['', '自動で判定'], ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => [m, m])].map(
-                      ([v, t]) => h('option', { value: v, selected: (x.m || '') === v }, t),
-                    ),
-                  ),
-                ),
-                h('td', null, inp(x, 'base', 'URL の前に付ける文字列', '/api', '10em')),
-                h('td', null, del(C.calls, x, x.fn || '関数')),
-              );
-            }),
-          )
-        : null,
-      h(
-        'button',
-        {
-          cls: 'btn',
-          style: 'margin:8px 0 0',
-          onclick: () => {
-            C.calls.push({ fn: '', u: '0', m: '', base: '' });
-            draw();
-            box.querySelectorAll('tr td:first-child input')[C.calls.length - 1]?.focus();
-          },
-        },
-        '関数を追加',
-      ),
-      h('h3', null, 'URL の先頭の置き換え'),
-      h(
-        'p',
-        { cls: 'sub' },
-        '開発用のプロキシやゲートウェイで、画面の URL とサーバー側の URL が異なる場合に指定します。先頭を除く場合は、「置き換え後」を空欄にしてください。',
-      ),
-      C.prefix.length
-        ? h(
-            'table',
-            { cls: 't' },
-            h(
-              'tr',
-              null,
-              ['画面側の URL の先頭', '置き換え後（サーバー側）', ''].map((x) => h('th', null, x)),
-            ),
-            C.prefix.map((x) =>
+      ...[
+        h('h3', null, 'API を呼び出す関数'),
+        h(
+          'p',
+          { cls: 'sub' },
+          '独自の共通関数で API を呼び出している場合に指定します。関数の名前は、ソースに書かれているとおり（例：callApi、http.send）に入力してください。',
+        ),
+        C.calls.length
+          ? h(
+              'table',
+              { cls: 't' },
               h(
                 'tr',
                 null,
-                h('td', null, inp(x, 'from', '画面側の URL の先頭', '/prod-api', '20em')),
-                h('td', null, inp(x, 'to', '置き換え後', '空欄の場合は、先頭を除く', '20em')),
-                h('td', null, del(C.prefix, x, '置き換え')),
+                ['関数の名前', 'URL の渡し方', 'HTTP メソッド', 'URL の前に付ける文字列', ''].map((x) =>
+                  h('th', null, x),
+                ),
               ),
-            ),
-          )
-        : null,
-      h(
-        'button',
-        {
-          cls: 'btn',
-          style: 'margin:8px 0 0',
-          onclick: () => {
-            C.prefix.push({ from: '', to: '' });
-            draw();
+              C.calls.map((x) => {
+                const isP = !/^\d+$/.test(x.u);
+                return h(
+                  'tr',
+                  null,
+                  h('td', null, inp(x, 'fn', '関数の名前', 'callApi', '13em')),
+                  h(
+                    'td',
+                    { style: 'white-space:nowrap' },
+                    h(
+                      'select',
+                      {
+                        cls: 'btn',
+                        'aria-label': 'URL の渡し方',
+                        onchange: (e) => {
+                          x.u = e.target.value === 'p' ? 'url' : e.target.value;
+                          draw();
+                        },
+                      },
+                      [
+                        ['0', '1 番目の引数'],
+                        ['1', '2 番目の引数'],
+                        ['2', '3 番目の引数'],
+                        ['p', 'プロパティ'],
+                      ].map(([v, t]) => h('option', { value: v, selected: isP ? v === 'p' : v === x.u }, t)),
+                    ),
+                    isP ? [' ', inp(x, 'u', 'プロパティの名前', 'url', '6em')] : null,
+                  ),
+                  h(
+                    'td',
+                    null,
+                    h(
+                      'select',
+                      {
+                        cls: 'btn',
+                        'aria-label': 'HTTP メソッド',
+                        onchange: (e) => {
+                          x.m = e.target.value;
+                        },
+                      },
+                      [['', '自動で判定'], ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => [m, m])].map(
+                        ([v, t]) => h('option', { value: v, selected: (x.m || '') === v }, t),
+                      ),
+                    ),
+                  ),
+                  h('td', null, inp(x, 'base', 'URL の前に付ける文字列', '/api', '10em')),
+                  h('td', null, del(C.calls, x, x.fn || '関数')),
+                );
+              }),
+            )
+          : null,
+        h(
+          'button',
+          {
+            cls: 'btn',
+            style: 'margin:8px 0 0',
+            onclick: () => {
+              C.calls.push({ fn: '', u: '0', m: '', base: '' });
+              draw();
+              box.querySelectorAll('tr td:first-child input')[C.calls.length - 1]?.focus();
+            },
           },
-        },
-        '置き換えを追加',
-      ),
+          '関数を追加',
+        ),
+        h('h3', null, 'URL の先頭の置き換え'),
+        h(
+          'p',
+          { cls: 'sub' },
+          '開発用のプロキシやゲートウェイで、画面の URL とサーバー側の URL が異なる場合に指定します。先頭を除く場合は、「置き換え後」を空欄にしてください。',
+        ),
+        C.prefix.length
+          ? h(
+              'table',
+              { cls: 't' },
+              h(
+                'tr',
+                null,
+                ['画面側の URL の先頭', '置き換え後（サーバー側）', ''].map((x) => h('th', null, x)),
+              ),
+              C.prefix.map((x) =>
+                h(
+                  'tr',
+                  null,
+                  h('td', null, inp(x, 'from', '画面側の URL の先頭', '/prod-api', '20em')),
+                  h('td', null, inp(x, 'to', '置き換え後', '空欄の場合は、先頭を除く', '20em')),
+                  h('td', null, del(C.prefix, x, '置き換え')),
+                ),
+              ),
+            )
+          : null,
+        h(
+          'button',
+          {
+            cls: 'btn',
+            style: 'margin:8px 0 0',
+            onclick: () => {
+              C.prefix.push({ from: '', to: '' });
+              draw();
+            },
+          },
+          '置き換えを追加',
+        ),
+        h('h3', null, '自社のホスト'),
+        h(
+          'p',
+          { cls: 'sub' },
+          '「https://」などで始まる URL は、外部のサービスの API として扱います。自社のサーバーの場合は、ホストを指定してください。「*.example.co.jp」のように、サブドメインをまとめて指定できます。localhost の指定は不要です。',
+        ),
+        C.hosts.length
+          ? h(
+              'table',
+              { cls: 't' },
+              h(
+                'tr',
+                null,
+                ['ホスト', ''].map((x) => h('th', null, x)),
+              ),
+              C.hosts.map((x) =>
+                h(
+                  'tr',
+                  null,
+                  h('td', null, inp(x, 'h', '自社のホスト', 'api.example.co.jp', '20em')),
+                  h('td', null, del(C.hosts, x, x.h || 'ホスト')),
+                ),
+              ),
+            )
+          : null,
+        h(
+          'button',
+          {
+            cls: 'btn',
+            style: 'margin:8px 0 0',
+            onclick: () => {
+              C.hosts.push({ h: '' });
+              draw();
+            },
+          },
+          'ホストを追加',
+        ),
+      ].filter(Boolean),
     );
   const d = h(
     'dialog',
@@ -427,6 +513,7 @@ export async function confDialog(init = {}) {
                 base: x.base || '',
               })),
               prefix,
+              hosts: [...new Set(C.hosts.map((x) => cleanHost(x.h)).filter(Boolean))],
             };
             const ok = await putConf(name, v);
             d.close();

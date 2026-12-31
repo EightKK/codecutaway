@@ -33,6 +33,110 @@ describe('DDL の解析', () => {
   });
 });
 
+describe('マイグレーション', () => {
+  /** 1つの引数を1つのファイルとして、順に適用する。 */
+  const migrate = async (...texts) => {
+    const r = await analyzeFiles(texts.map((text, i) => ({ path: `db/V${i + 1}__change.sql`, text })));
+    return new Map(r.nodes.filter((n) => n.k === 'table' || n.k === 'view').map((n) => [n.n, n]));
+  };
+  const columns = (t) => t.cols.map((c) => `${c.n} ${c.ty}${c.nn ? ' NOT NULL' : ''}`);
+
+  it('テーブルとインデックスだけを変更するファイルを反映する', async () => {
+    assert.deepEqual([...(await migrate('CREATE TABLE lot (a int);', 'DROP TABLE lot;')).keys()], []);
+    const lot = (await migrate('CREATE TABLE lot (a int);', 'CREATE INDEX ix ON lot (a);')).get('lot');
+    assert.deepEqual(lot.idx, [{ n: 'ix', u: 0, cols: ['a'] }]);
+  });
+
+  it('取り消し用のファイルを反映しない', async () => {
+    const r = await analyzeFiles([
+      { path: 'db/001_lot.up.sql', text: 'CREATE TABLE lot (a int);' },
+      { path: 'db/001_lot.down.sql', text: 'DROP TABLE lot;' },
+      { path: 'db/002_item.sql', text: '-- +goose Up\nCREATE TABLE item (a int);\n-- +goose Down\nDROP TABLE item;\n' },
+    ]);
+    assert.deepEqual(r.nodes.map((n) => n.n).sort(), ['item', 'lot']);
+  });
+
+  it('カラムの型と NOT NULL の変更を反映する', async () => {
+    const pg = await migrate(
+      'CREATE TABLE lot (a int);',
+      'ALTER TABLE lot ALTER COLUMN a TYPE bigint, ALTER COLUMN a SET NOT NULL, ALTER COLUMN a SET DEFAULT 1;',
+    );
+    assert.deepEqual(columns(pg.get('lot')), ['a int8 NOT NULL']);
+    assert.equal(pg.get('lot').cols[0].df, '1');
+    const my = await migrate(
+      'CREATE TABLE `lot` (`a` int) ENGINE=InnoDB;',
+      'ALTER TABLE `lot` MODIFY COLUMN `a` bigint NOT NULL;',
+    );
+    assert.deepEqual(columns(my.get('lot')), ['a int8 NOT NULL']);
+    const ms = await migrate(
+      'CREATE TABLE [dbo].[Lot] ([Id] int NULL)\nGO\n',
+      'ALTER TABLE [dbo].[Lot] ALTER COLUMN [Id] bigint NOT NULL\nGO\n',
+    );
+    assert.deepEqual(columns(ms.get('lot')), ['id bigint NOT NULL']);
+  });
+
+  it('IF NOT EXISTS の対象が存在する場合は、変更しない', async () => {
+    const lot = (
+      await migrate(
+        'CREATE TABLE lot (a int);',
+        'CREATE TABLE IF NOT EXISTS lot (b int); ALTER TABLE lot ADD COLUMN IF NOT EXISTS a text;',
+      )
+    ).get('lot');
+    assert.deepEqual(columns(lot), ['a int4']);
+  });
+
+  it('カラム名とテーブル名の変更を、インデックスと外部キーに反映する', async () => {
+    const t = await migrate(
+      'CREATE TABLE lot (a int PRIMARY KEY); CREATE TABLE item (lot_a int REFERENCES lot (a)); CREATE INDEX ix ON lot (a);',
+      'ALTER TABLE lot RENAME COLUMN a TO b; ALTER TABLE lot RENAME TO batch;',
+    );
+    assert.deepEqual(t.get('batch').idx, [{ n: 'ix', u: 0, cols: ['b'] }]);
+    assert.deepEqual(
+      t.get('item').fks.map((x) => [x.cols, x.t, x.r]),
+      [[['lot_a'], 'batch', ['b']]],
+    );
+  });
+
+  it('外部キーの追加と、制約・インデックスの削除を反映する', async () => {
+    const t = await migrate(
+      'CREATE TABLE lot (a int PRIMARY KEY); CREATE TABLE item (x int); CREATE INDEX ix ON item (x);',
+      'ALTER TABLE item ADD COLUMN a int CONSTRAINT fk_a REFERENCES lot (a), ADD COLUMN b int REFERENCES lot (a);',
+      'ALTER TABLE item DROP CONSTRAINT fk_a; DROP INDEX ix;',
+    );
+    assert.deepEqual(
+      t.get('item').fks.map((x) => x.cols),
+      [['b']],
+    );
+    assert.deepEqual(t.get('item').idx, []);
+  });
+
+  it('既定値、UNIQUE、CHECK 制約を取り出す', async () => {
+    const lot = (await migrate('CREATE TABLE lot (a int DEFAULT 1 UNIQUE CHECK (a > 0));')).get('lot');
+    assert.equal(lot.cols[0].df, '1');
+    assert.deepEqual(
+      lot.idx.map((x) => [x.u, x.cols]),
+      [[1, ['a']]],
+    );
+    assert.equal(lot.ck.length, 1);
+  });
+
+  it('コメントや文字列の内容から、SQL Server と判定しない', async () => {
+    for (const x of ["COMMENT ON TABLE lot IS 'clustered';", "-- clustered\nCOMMENT ON TABLE lot IS 'clustered';"]) {
+      assert.equal((await migrate(`CREATE TABLE lot (a int);\n${x}`)).get('lot').d, 'clustered');
+    }
+  });
+
+  it('別のファイルにある SQL Server のビューを読み取る', async () => {
+    for (const x of ['CREATE VIEW', 'CREATE OR ALTER VIEW', 'ALTER VIEW']) {
+      const t = await migrate(
+        'CREATE TABLE [dbo].[Lot] ([Id] int)\nGO\n',
+        `${x} [dbo].[ActiveLot] AS SELECT [Id] FROM [dbo].[Lot];\nGO\n`,
+      );
+      assert.deepEqual(columns(t.get('activelot')), ['id int'], x);
+    }
+  });
+});
+
 describe('SQL Server の DDL', async () => {
   const text = `USE [shop]
 GO

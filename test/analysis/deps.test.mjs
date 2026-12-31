@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { Force } from '../../src/ui/force.js';
 import { components, layered } from '../../src/ui/layers.js';
 import { analyzeFiles, analyzeFolder } from '../analyze.mjs';
+import { analyzeJava, skip } from '../java.mjs';
 
 const list = (r) => r.deps.e.map(([s, t, k]) => `${r.deps.u[s][0]} ${k} ${r.deps.u[t][0]}`).sort();
 
@@ -26,6 +27,20 @@ describe('依存関係の解析', () => {
     ]);
   });
 
+  it('export の対象がすべて型の場合は、型だけの import として扱う', async () => {
+    const kinds = async (line) => {
+      const r = await analyzeFiles([
+        { path: 'src/a.ts', text: line },
+        { path: 'src/b.ts', text: 'export interface T { x: number }\nexport const v = 1\n' },
+      ]);
+      return r.deps.e.map((e) => e[2]).join();
+    };
+    assert.equal(await kinds("export { type T } from './b'"), 't');
+    assert.equal(await kinds("export type { T } from './b'"), 't');
+    assert.equal(await kinds("export { type T, v } from './b'"), 'm');
+    assert.equal(await kinds("export * from './b'"), 'm');
+  });
+
   it('Python の相対 import と絶対 import を解決する', async () => {
     const l = list(await analyzeFolder('examples/stock-api'));
     assert.ok(l.includes('f:app/service.py m f:app/models.py'), l.join('\n'));
@@ -39,6 +54,52 @@ describe('依存関係の解析', () => {
     );
     assert.ok(l.some((x) => /router\.ts m f:.*OrderForm\.vue$/.test(x)));
     assert.ok(!l.some((x) => x.split(' ')[0] === x.split(' ')[2]));
+  });
+});
+
+describe('Java の型の参照', { skip }, () => {
+  it('文字列の定数を除き、総称型・注釈・ローカル変数の型を求める', async () => {
+    const type = (name, body = '') => [`demo/${name}.java`, `package demo;\npublic class ${name} { ${body} }\n`];
+    const l = list(
+      await analyzeJava(
+        Object.fromEntries([
+          type('Text', 'String m() { return "Ldemo/Item;"; }'),
+          type('Generic', 'java.util.List<Item> l;'),
+          type('Local', 'Object m() { java.util.List<Item> l = null; return l; }'),
+          type('Marked', '@Mark(Item.class) int x; @Mark(kind = Kind.A) void m() {}'),
+          type('TypeUse', 'java.util.List<@Use String> l;'),
+          type(
+            'LocalUse',
+            'void m(java.io.InputStream i) throws Exception { try (java.io.@Use InputStream x = i) { x.read(); } }',
+          ),
+          type('Array', 'Object m() { return new Item[1]; }'),
+          type('Item'),
+          ['demo/Rec.java', 'package demo;\npublic record Rec(java.util.List<Item> l) {}\n'],
+          ['demo/Kind.java', 'package demo;\npublic enum Kind { A }\n'],
+          [
+            'demo/Mark.java',
+            'package demo;\npublic @interface Mark { Class<?> value() default Item.class; Kind kind() default Kind.A; }\n',
+          ],
+          [
+            'demo/Use.java',
+            'package demo;\nimport java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) public @interface Use {}\n',
+          ],
+        ]),
+      ),
+    );
+    assert.deepEqual(l, [
+      'c:demo.Array r c:demo.Item',
+      'c:demo.Generic r c:demo.Item',
+      'c:demo.Local r c:demo.Item',
+      'c:demo.LocalUse r c:demo.Use',
+      'c:demo.Mark r c:demo.Item',
+      'c:demo.Mark r c:demo.Kind',
+      'c:demo.Marked r c:demo.Item',
+      'c:demo.Marked r c:demo.Kind',
+      'c:demo.Marked r c:demo.Mark',
+      'c:demo.Rec r c:demo.Item',
+      'c:demo.TypeUse r c:demo.Use',
+    ]);
   });
 });
 

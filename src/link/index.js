@@ -22,10 +22,12 @@ import { packValues } from './pack.js';
 import { pyClasses, pyNodes, pyTables, runPython } from '../python/link.js';
 import { sqlRefs } from '../sql/assigns.js';
 import { analyzeDdl } from '../sql/ddl.js';
-import { setSqlParser } from '../sql/parse.js';
+import { TableNames } from '../sql/names.js';
+import { setSqlParser, setTableNames } from '../sql/parse.js';
+import { cleanHost } from '../common/host.js';
 import { collectDeps } from './deps.js';
 
-/** opt.conf：「解析の設定」の内容、opt.seen：対応していない言語のファイルの件数、opt.unread：読み取れないファイルとフォルダ */
+/** opt.conf：「解析の設定」の内容、opt.seen：対応していない言語のファイルの件数、opt.unread：読み取れないファイルとフォルダ、opt.bad：展開できないアーカイブ */
 export async function run(files, lib, progress = () => {}, opt = {}) {
   const cx = { files, lib, progress, opt };
   loadInputs(cx);
@@ -61,7 +63,11 @@ export async function run(files, lib, progress = () => {}, opt = {}) {
 function loadInputs(cx) {
   const { lib, progress, opt } = cx;
 
-  const cfg = { calls: opt.conf?.calls || [], prefix: opt.conf?.prefix || [] };
+  const cfg = {
+    calls: opt.conf?.calls || [],
+    prefix: opt.conf?.prefix || [],
+    hosts: (opt.conf?.hosts || []).map(cleanHost).filter(Boolean),
+  };
   const metas = cx.files.filter((f) => META.test(f.path) && f.text !== undefined);
   cx.files = cx.files.filter((f) => !META.test(f.path));
   cx.lits = [];
@@ -89,6 +95,9 @@ function loadInputs(cx) {
   const issue = (k, m, o = {}) => issues.push({ k, m, ...o });
   for (const p of (opt.unread || []).slice().sort()) {
     issue('read', `${p.endsWith('/') ? 'フォルダ' : 'ファイル'}を読み取れません: ${p.replace(/\/$/, '')}`);
+  }
+  for (const x of opt.bad || []) {
+    issues.push(x);
   }
   const tick = async (s, p) => {
     progress(s, p);
@@ -120,18 +129,19 @@ async function loadDdl(cx) {
 
   // SQL の定義
   await tick('PostgreSQL の定義を解析中');
-  const ddl = guard('SQL', { tables: new Map(), funcs: new Map(), errors: [] }, () =>
+  const ddl = guard('SQL', { tables: new Map(), funcs: new Map(), errors: [], names: new TableNames() }, () =>
     analyzeDdl(by(/\.(sql|ddl|db2|pks|pkb|prc|trg)$/i)),
   );
   for (const e of ddl.errors) {
     issue('parse', `SQL を解析できません: ${e.m}`, { f: e.f, l: e.l });
   }
   cx.ddl = ddl;
+  setTableNames(ddl.names);
 }
 
 /** Python を解析する。 */
 async function loadPython(cx) {
-  const { lib, nIdx, node, issue, tick, guard, by, ddl, J, hostOf, mNode, tables, mkTable, colsOf0, L } = cx;
+  const { lib, nIdx, node, issue, tick, guard, by, ddl, J, hostOf, mNode, tables, tableId, mkTable, colsOf0, L } = cx;
 
   // Python
   const migs = by(/(^|\/)versions\/[^/]*\.py$/).filter((f) => /\bop\.\w+\(/.test(f.text));
@@ -142,9 +152,10 @@ async function loadPython(cx) {
     await tick('Python を解析中');
     const nameOf = () => ({
       get: (k) => {
-        const id = tables.get(k);
+        const id = tableId(k);
         return id ? nIdx.get(id).n : null;
       },
+      define: (l) => ddl.names.defineAll(l),
     });
     cx.PY = guard('Python', null, () =>
       runPython({
@@ -402,7 +413,7 @@ function finishRun(cx) {
   } = cx;
 
   const res = {
-    v: 5,
+    v: 6,
     cls,
     val,
     at: new Date().toISOString(),
@@ -434,12 +445,13 @@ function finishRun(cx) {
     res.diag = diagnose(res, {
       un: unknownCalls(cx.lits, { eps: cx.apiL, urls: cx.reqU, called, conf: cfg }),
       pre: prefixes(miss, cx.apiL),
+      hosts: cx.extHosts,
       src: scan([...metas, ...by(/(template|serverless|service|stack|sam|cfn)[^/]*\.ya?ml$/i)], opt.seen),
     });
   } catch (e) {
     console.error(e);
   }
-  if (cfg.calls.length || cfg.prefix.length) {
+  if (cfg.calls.length || cfg.prefix.length || cfg.hosts.length) {
     res.conf = cfg;
   }
   return res;

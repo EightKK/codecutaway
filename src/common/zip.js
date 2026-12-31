@@ -3,17 +3,47 @@ import { want } from './filter.js';
 
 export const isArc = (p) => /\.(jar|war|ear)$/i.test(p);
 
-async function inflate(u) {
+/** 展開を中止する上限。解析の対象のファイルについて、すべてのアーカイブの合計を数える。 */
+export const LIMIT = { bytes: 1024 ** 3, files: 200000 };
+
+/** 上限に達した場合のエラー。 */
+export class TooLarge extends Error {}
+
+/** 圧縮を展開する。展開後のサイズが rest を超えた時点で中止する。 */
+async function inflate(u, rest) {
   const s = new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(s).arrayBuffer());
+  const parts = [];
+  let n = 0;
+  for (const r = s.getReader(); ;) {
+    const { done, value } = await r.read();
+    if (done) {
+      break;
+    }
+    n += value.length;
+    if (n > rest) {
+      await r.cancel().catch(() => {});
+      throw new TooLarge('展開後のサイズが上限を超えています。');
+    }
+    parts.push(value);
+  }
+  const o = new Uint8Array(n);
+  let p = 0;
+  for (const x of parts) {
+    o.set(x, p);
+    p += x.length;
+  }
+  return o;
 }
 
 const LIBS =
   /^(org\/(springframework|apache|hibernate|aspectj|slf4j|jboss|w3c|xml|json|codehaus|eclipse|objectweb|yaml|glassfish|jooq|mybatis|postgresql|gwtproject)|com\/(google|sun|fasterxml|mysql|ibm\/(db2|as400)|smartgwt|zaxxer|mchange|oracle|microsoft)|javax|jakarta|java|sun|net\/sf|ch\/qos|io\/(netty|micrometer|swagger)|oracle\/(jdbc|sql)|antlr|freemarker|ognl|junit|kotlin|scala|groovy)\//;
-export async function unzip(buf, path, depth = 0) {
+/**
+ * アーカイブを展開し、out に追加する。left は、残りの上限（LIMIT と同じ形式）で、展開した分を減らす。
+ * out の要素は、path：アーカイブの名前を含むパス、arc：アーカイブのパス、rel：アーカイブの中のパス、buf：内容。
+ */
+export async function unzip(buf, path, left, out = [], depth = 0) {
   const b = new Uint8Array(buf);
   const v = new DataView(b.buffer, b.byteOffset, b.length);
-  const out = [];
   let e = b.length - 22;
   while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) {
     e--;
@@ -42,13 +72,22 @@ export async function unzip(buf, path, depth = 0) {
     const take = async () => {
       const s = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true);
       const d = b.subarray(s, s + cs);
-      return m === 0 ? d.slice() : m === 8 ? inflate(d) : null;
+      if (left.files < 1) {
+        throw new TooLarge('ファイルの件数が上限を超えています。');
+      }
+      if (m === 0 && d.length > left.bytes) {
+        throw new TooLarge('展開後のサイズが上限を超えています。');
+      }
+      const r = m === 0 ? d.slice() : m === 8 ? await inflate(d, left.bytes) : null;
+      left.files--;
+      left.bytes -= r?.length || 0;
+      return r;
     };
     if (isArc(name)) {
       if (depth < 2 && /\.(war)$|^[^/]+\.jar$/i.test(name)) {
         const d = await take();
         if (d) {
-          out.push(...(await unzip(d, path + '/' + name, depth + 1)));
+          await unzip(d, path + '/' + name, left, out, depth + 1);
         }
       }
       continue;
@@ -74,7 +113,7 @@ export async function unzip(buf, path, depth = 0) {
     }
     const d = await take();
     if (d) {
-      out.push({ path: path + '/' + (/\.(jsp|html?|js)$/i.test(name) ? 'webapp/' : '') + rel, buf: d });
+      out.push({ path: path + '/' + (/\.(jsp|html?|js)$/i.test(name) ? 'webapp/' : '') + rel, arc: path, rel, buf: d });
     }
   }
   return out;

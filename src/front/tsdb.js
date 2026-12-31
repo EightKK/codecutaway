@@ -69,6 +69,11 @@ function prismaModels(files) {
         m.t = mp[1];
         return;
       }
+      const sc = /^@@schema\(\s*"([^"]+)"/.exec(s);
+      if (sc) {
+        m.sch = sc[1];
+        return;
+      }
       const pk = /^@@id\(\s*(?:fields:\s*)?\[([^\]]*)\]/.exec(s);
       if (pk) {
         m.pk = pk[1].split(',').map((z) => z.trim());
@@ -110,8 +115,8 @@ function prismaModels(files) {
   return { by: out, names };
 }
 
-export function analyzeTsDb({ files, prisma, casing, ck, symAt, ev, strs, pos, hostOf, vpath }) {
-  const cx = { files, prisma, casing, ck, symAt, ev, strs, pos, hostOf, vpath };
+export function analyzeTsDb({ files, prisma, defineTables, casing, ck, symAt, ev, strs, pos, hostOf, vpath }) {
+  const cx = { files, prisma, defineTables, casing, ck, symAt, ev, strs, pos, hostOf, vpath };
   collectDrizzleTables(cx);
   defineBase(cx);
   defineValues(cx);
@@ -121,7 +126,7 @@ export function analyzeTsDb({ files, prisma, casing, ck, symAt, ev, strs, pos, h
 
 /** Drizzle のテーブルの定義を集める。 */
 function collectDrizzleTables(cx) {
-  const { files, prisma, casing, symAt, ev, pos, vpath } = cx;
+  const { files, prisma, defineTables, casing, symAt, ev, pos, vpath } = cx;
 
   const tabs = new Map();
   const byName = new Map();
@@ -131,7 +136,7 @@ function collectDrizzleTables(cx) {
   const srvF = files.filter((f) => !f.fileName.endsWith('.vue.ts'));
   const cn = (k) => (casing ? snake(k) : k);
   // 1. Drizzle のテーブル
-  const reg = (v, name, colsN, view) => {
+  const reg = (v, name, colsN, view, sch) => {
     const cols = new Map();
     const list = [];
     const o = strip(colsN);
@@ -193,12 +198,22 @@ function collectDrizzleTables(cx) {
     (byName.get(t.v) || byName.set(t.v, []).get(t.v)).push(t);
     tables.push({
       name,
+      sch,
+      tab: t,
       cols: list,
       f: t.f,
       l: t.l,
       e: v.getSourceFile().getLineAndCharacterOfPosition(v.end).line + 1,
       view,
     });
+  };
+  /** pgSchema('名前').table(…) のスキーマの名前。 */
+  const schemaOf = (e) => {
+    const o = ts.isPropertyAccessExpression(e) && strip(e.expression);
+    const d = o && ts.isIdentifier(o) ? symAt(o)?.valueDeclaration?.initializer : o;
+    const i = d && strip(d);
+    const a = i && ts.isCallExpression(i) && /Schema$/.test(i.expression.getText()) && i.arguments[0];
+    return a && ts.isStringLiteralLike(a) ? a.text : '';
   };
   for (const f of srvF) {
     if (!/(Table|\.table|View)\b/.test(f.text)) {
@@ -241,7 +256,7 @@ function collectDrizzleTables(cx) {
               if (co && ts.isArrowFunction(co)) {
                 co = strip(co.body);
               }
-              reg(n, nm, co, /View/.test(e));
+              reg(n, nm, co, /View$|\.view$/i.test(e), schemaOf(c.expression));
             }
           }
         }
@@ -249,6 +264,19 @@ function collectDrizzleTables(cx) {
       ts.forEachChild(n, w);
     };
     w(f);
+  }
+  // 同じ名前のテーブルが複数のスキーマにある場合は、名前で区別する
+  const all = [...tables, ...P.by.values()];
+  defineTables?.(all.map((t) => ({ name: t.name || t.t, schema: t.sch || '' }))).forEach((key, i) => {
+    if (all[i].tab) {
+      all[i].name = key;
+      all[i].tab.t = key;
+    } else {
+      all[i].t = key;
+    }
+  });
+  for (const t of tables) {
+    delete t.tab;
   }
   Object.assign(cx, { tabs, byName, out, tables, P, srvF });
 }

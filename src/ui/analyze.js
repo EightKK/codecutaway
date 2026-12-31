@@ -94,12 +94,12 @@ export async function addPicked(name, files, hd) {
 /** 解析したフォルダの情報が残っている場合は、設定を変更して解析し直せる。 */
 export const canReanalyze = () => picked.length > 0 && picked.map((x) => x.name).join('・') === G?.r.name;
 export function reanalyze(conf) {
-  S.prevDiag = G.r.diag?.m;
-  S.keepPrev = true;
-  analyze(conf);
+  return analyze(conf, G.r.diag?.m || []);
 }
 
-export async function analyze(conf0) {
+/** conf0：「解析の設定」、prev：再解析の場合の、前回の診断の割合（比較して表示する）。 */
+export async function analyze(conf0, prev) {
+  const re = Array.isArray(prev);
   if (picked.every((x) => x.hd)) {
     keepRecent(picked.map((x) => x.hd)).catch(() => {});
   }
@@ -156,8 +156,9 @@ export async function analyze(conf0) {
       ['p-worker', 'p-ts', 'p-java', 'p-py', 'p-pg', 'p-lib'].map(asset),
     );
     const url = URL.createObjectURL(new Blob([wk], { type: 'text/javascript' }));
-    const w = new Worker(url);
+    let w = null;
     const r = await new Promise((ok, ng) => {
+      w = new Worker(url);
       w.onmessage = (e) => {
         const m = e.data;
         if (m.t === 'p') {
@@ -174,18 +175,15 @@ export async function analyze(conf0) {
         [...files.map((f) => f.buf), tsWasm, javaWasm, pgWasm],
       );
     }).finally(() => {
-      w.terminate();
+      w?.terminate();
       URL.revokeObjectURL(url);
     });
     r.name = name;
-    if (!r.nodes.length) {
-      return start('解析の対象になるコードが見つかりません。選択したフォルダを確認してください。');
+    if (!r.nodes.length && !r.deps?.e.length) {
+      const l = r.issues.slice(0, 10).map((x) => '\n' + (x.f ? `${x.f}${x.l ? ':' + x.l : ''}　` : '') + x.m);
+      return start('解析の対象になるコードが見つかりません。選択したフォルダを確認してください。' + l.join(''));
     }
-    const re = S.keepPrev;
-    S.keepPrev = false;
-    if (!re) {
-      S.prevDiag = null;
-    }
+    S.prevDiag = re ? prev : null;
     S.note = !re && !!r.diag?.c.some((x) => x.s === 2);
     if (re) {
       S.tab = 'diag';

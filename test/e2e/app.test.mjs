@@ -36,11 +36,17 @@ describe('ブラウザーでの操作', () => {
   const errors = [];
   const requests = [];
 
+  /** エラーと外部への通信を記録するページを開く。 */
+  const newPage = async (options) => {
+    const p = await browser.newPage(options);
+    p.on('pageerror', (e) => errors.push(String(e)));
+    p.on('request', (r) => /^(https?|wss?):/.test(r.url()) && requests.push(r.url()));
+    return p;
+  };
+
   before(async () => {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-    page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
-    page.on('pageerror', (e) => errors.push(String(e)));
-    page.on('request', (r) => /^https?:/.test(r.url()) && requests.push(r.url()));
+    page = await newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     // フォルダの選択画面は自動で操作できないため、ファイルの入力欄を使う方法に切り替える
     await page.addInitScript(() => {
       window.showDirectoryPicker = undefined;
@@ -57,6 +63,18 @@ describe('ブラウザーでの操作', () => {
     await page.waitForTimeout(200);
     return page.innerText('.shell > div:last-child');
   };
+
+  /** 解析結果の API と、カラムの操作。 */
+  const contents = (p) =>
+    p.evaluate(() => {
+      const { r } = window.__codecutaway.G;
+      return {
+        nodes: r.nodes.length,
+        edges: r.edges.length,
+        apis: r.nodes.filter((n) => n.k === 'api').map((n) => n.id),
+        operations: r.edges.filter((e) => e.k === 'db').map((e) => `${e.s} ${e.op} ${e.t}`),
+      };
+    });
 
   it('ライセンスの本文を表示する', async () => {
     await page.click('text="ライセンスを表示"');
@@ -98,16 +116,24 @@ describe('ブラウザーでの操作', () => {
     assert.equal(download.suggestedFilename(), 'stock-api_CodeCutaway.html');
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-')), 'saved.html');
     await download.saveAs(file);
-    const saved = await browser.newPage();
+    const saved = await newPage();
     await saved.goto(pathToFileURL(file).href);
     await saved.waitForSelector('header h1', { timeout: 30_000 });
     assert.equal(await saved.title(), 'stock-api - CodeCutaway');
+    const before = await contents(page);
+    assert.ok(before.apis.length > 0 && before.operations.length > 0);
+    assert.deepEqual(await contents(saved), before);
+    const crud = () => document.querySelector('.shell > div:last-child').innerText;
+    await open('データ', 'CRUD表');
+    await saved.click('header .tabs >> text="データ"');
+    await saved.click('.subbar .tabs >> text=/^CRUD表/');
+    await saved.waitForTimeout(200);
+    assert.equal(await saved.evaluate(crud), await page.evaluate(crud));
     await saved.close();
   });
 
   it('ソースコードを含めずに保存した HTML に、SQL とコメントが残らない', async () => {
-    const p = await browser.newPage({ acceptDownloads: true });
-    p.on('pageerror', (e) => errors.push(String(e)));
+    const p = await newPage({ acceptDownloads: true });
     await p.addInitScript(() => {
       window.showDirectoryPicker = undefined;
     });
@@ -122,8 +148,7 @@ describe('ブラウザーでの操作', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-')), 'nosrc.html');
     await download.saveAs(file);
 
-    const saved = await browser.newPage();
-    saved.on('pageerror', (e) => errors.push(String(e)));
+    const saved = await newPage();
     await saved.goto(pathToFileURL(file).href);
     await saved.waitForSelector('header h1', { timeout: 30_000 });
     const text = await saved.evaluate(() => JSON.stringify(window.__codecutaway.G.r));
@@ -147,8 +172,7 @@ describe('ブラウザーでの操作', () => {
 
   /** 仮のフォルダを選択できる画面を開く。folders は、選択する順に並べたフォルダの内容。 */
   const openWith = async (folders) => {
-    const p = await browser.newPage();
-    p.on('pageerror', (e) => errors.push(String(e)));
+    const p = await newPage();
     await p.addInitScript((list) => {
       class Handle {
         constructor(name, content) {
@@ -278,6 +302,170 @@ describe('ブラウザーでの操作', () => {
     await p.close();
   });
 
+  /** 選択したフォルダを解析し、結果を表示する。 */
+  const analyze = async (p) => {
+    await p.click('text="フォルダを選択"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('header h1');
+  };
+
+  it('型の定義だけのソースは、依存関係図を表示し、ほかの画面も表示できる', async () => {
+    const files = {
+      'a.ts': "import type { B } from './b'\nexport interface A { b: B }\n",
+      'b.ts': "import type { A } from './a'\nexport interface B { a: A }\n",
+    };
+    const p = await openWith([['repo', files]]);
+    await analyze(p);
+    assert.deepEqual(await p.$$eval('.nd', (l) => l.map((e) => e.dataset.id).sort()), ['f:a.ts', 'f:b.ts']);
+    assert.match(await p.innerText('.detail'), /循環する依存（1）/);
+    for (const [tab, view] of VIEWS) {
+      await p.click(`header .tabs >> text="${tab}"`);
+      if (view) {
+        await p.click(`.subbar .tabs >> text=/^${view}/`);
+      }
+      await p.waitForTimeout(50);
+      assert.doesNotMatch(await p.innerText('.shell > div:last-child'), /undefined|NaN|\[object/, view || tab);
+    }
+    await p.click('header >> text="解析結果を保存"');
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('dialog >> text="保存"')]);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codecutaway-')), 'types.html');
+    await download.saveAs(file);
+    const saved = await newPage();
+    await saved.goto(pathToFileURL(file).href);
+    await saved.waitForSelector('.nd[data-id="f:a.ts"]');
+    await saved.close();
+    await p.close();
+  });
+
+  it('解析の対象がない場合は、読み取れなかった理由も表示する', async () => {
+    const p = await openWith([['repo', { 'a.sql': 'CREATE TABLE (' }]]);
+    await p.click('text="フォルダを選択"');
+    await p.click('text="解析を開始"');
+    await p.waitForSelector('text=/解析の対象になるコードが見つかりません/');
+    assert.match(await p.innerText('.start .err'), /a\.sql.*SQL を解析できません/);
+    await p.close();
+  });
+
+  it('自社のホストを設定して再解析すると、読み込んだ API に対応付ける', async () => {
+    const files = {
+      'package.json': '{"dependencies":{"vue":"3"}}',
+      src: {
+        'P.vue':
+          '<script setup>\nfunction load() { fetch("https://api.example.com/api/orders") }\n</script>\n<template><button @click="load">表示</button></template>',
+      },
+      'main.py':
+        'from fastapi import FastAPI\napp = FastAPI()\n\n@app.get("/api/orders")\ndef orders():\n    return []\n',
+    };
+    const p = await openWith([['repo', files]]);
+    await analyze(p);
+    const targets = () =>
+      p.evaluate(() => window.__codecutaway.G.r.edges.filter((e) => e.k === 'http').map((e) => e.t));
+    assert.deepEqual(await targets(), ['a:EXT GET https://api.example.com/api/orders']);
+    await p.click('header .tabs >> text="概要"');
+    await p.click('.subbar .tabs >> text="診断"');
+    // 原因の題名が、説明に重ならない
+    const [title, text] = await p.$eval('.dgc', (e) =>
+      [e.querySelector('.dgh'), e.querySelector('p')].map((x) => x.getBoundingClientRect().toJSON()),
+    );
+    assert.ok(title.bottom <= text.top, `${title.bottom} > ${text.top}`);
+    await p.click('[aria-label="api.example.com を設定に追加"]');
+    assert.equal(await p.inputValue('[aria-label="自社のホスト"]'), 'api.example.com');
+    assert.doesNotMatch(await p.innerText('dialog'), /null|undefined/);
+    await p.click('dialog >> text="保存して再解析"');
+    await p.waitForSelector('text="前回"');
+    assert.deepEqual(await targets(), ['a:GET /api/orders']);
+    await p.close();
+  });
+
+  it('再解析に失敗した後に別のフォルダを解析すると、前回の割合を表示しない', async () => {
+    const p = await openWith([
+      ['first', { 'a.sql': table('lot') }],
+      ['second', { 'b.sql': table('item') }],
+    ]);
+    await analyze(p);
+    const urls = await p.evaluate(() => {
+      const list = (window.objectUrls = new Set());
+      const { createObjectURL, revokeObjectURL } = URL;
+      URL.createObjectURL = (x) => {
+        const u = createObjectURL.call(URL, x);
+        list.add(u);
+        return u;
+      };
+      URL.revokeObjectURL = (u) => {
+        list.delete(u);
+        revokeObjectURL.call(URL, u);
+      };
+      window.OriginalWorker = window.Worker;
+      window.Worker = class {
+        constructor() {
+          throw new Error('起動できません。');
+        }
+      };
+      return list.size;
+    });
+    assert.equal(urls, 0);
+    await p.evaluate(() => window.__codecutaway.confDialog());
+    await p.click('dialog >> text="保存して再解析"');
+    await p.waitForSelector('text=/解析に失敗しました/');
+    assert.equal(await p.evaluate(() => window.objectUrls.size), 0);
+    await p.evaluate(() => {
+      window.Worker = window.OriginalWorker;
+    });
+    await p.click('text="選択を解除"');
+    await analyze(p);
+    assert.equal(await p.title(), 'second - CodeCutaway');
+    assert.deepEqual(await p.evaluate(() => [window.__codecutaway.S.tab, window.__codecutaway.S.prevDiag]), [
+      'map',
+      null,
+    ]);
+    await p.close();
+  });
+
+  it('保存に失敗した場合は、エラーを表示して再試行できる', async () => {
+    const p = await openWith([['repo', { 'a.sql': table('lot') }]]);
+    await analyze(p);
+    await p.evaluate(() => {
+      const read = FileReader.prototype.readAsDataURL;
+      FileReader.prototype.readAsDataURL = function () {
+        FileReader.prototype.readAsDataURL = read;
+        this.onerror();
+      };
+    });
+    await p.click('header >> text="解析結果を保存"');
+    await p.click('dialog >> text="保存"');
+    await p.waitForSelector('dialog >> text=/解析結果を保存できません/');
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('dialog >> text="保存"')]);
+    assert.equal(download.suggestedFilename(), 'repo_CodeCutaway.html');
+    await p.waitForSelector('dialog', { state: 'detached' });
+    await p.close();
+  });
+
+  it('差分比較で、制約・既定値の変更と、以前の形式との違いを区別する', async () => {
+    const p = await openWith([
+      ['repo', { 'a.sql': 'CREATE TABLE lot (a int);' }],
+      ['repo', { 'a.sql': 'CREATE TABLE lot (a int DEFAULT 1 UNIQUE CHECK (a > 0));' }],
+    ]);
+    await analyze(p);
+    await p.evaluate(() => {
+      window.first = window.__codecutaway.G;
+      window.__codecutaway.setPicked([]);
+      window.__codecutaway.start();
+    });
+    await analyze(p);
+    const compare = () =>
+      p.evaluate(async () => {
+        const { compare, G } = window.__codecutaway;
+        const { D } = await compare(window.first, G, async () => {});
+        return D.tb.flatMap((x) => x.d.map((d) => d[0]));
+      });
+    assert.deepEqual(await compare(), ['カラム a', 'インデックス', 'CHECK 制約']);
+    await p.evaluate(() => {
+      window.first.r.v = 5;
+    });
+    assert.deepEqual(await compare(), []);
+    await p.close();
+  });
+
   it('URL の形式が正しくない場合も、解析結果を表示する', async () => {
     const p = await openWith([['repo', { 'a.sql': table('lot') }]]);
     await p.evaluate(() => {
@@ -305,6 +493,8 @@ describe('ブラウザーでの操作', () => {
       return l;
     });
     assert.deepEqual(blocked.sort(), ['connect-src', 'img-src']);
+    // 禁止した通信は、送信されない場合も記録される
+    requests.splice(0, requests.length, ...requests.filter((x) => !x.startsWith('https://example.com/')));
     await p.close();
   });
 

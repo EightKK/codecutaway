@@ -1,10 +1,22 @@
 // SQL の構文解析と、テーブル・カラムの参照の取得。
 import { myToPg, toPg } from './dialect.js';
+import { qualify } from './names.js';
 
 export let raw = null;
 const cache = new Map();
+let tableNames = null;
+let known = 0;
+/** テーブルの名前の対応を設定する。以降の構文解析の結果では、スキーマを指定した参照を key に置き換える。 */
+export const setTableNames = (names) => {
+  tableNames = names;
+  cache.clear();
+};
 /** そのまま解析し、できない場合は MySQL、Oracle・Db2 の構文を変換して解析する。 */
 export const parse = (t) => {
+  if (tableNames && tableNames.size !== known) {
+    known = tableNames.size;
+    cache.clear();
+  }
   let r = cache.get(t);
   if (r === undefined) {
     try {
@@ -24,6 +36,9 @@ export const parse = (t) => {
         }
       }
     }
+    if (tableNames && !r.err) {
+      qualify(r, tableNames);
+    }
     if (cache.size > 4000) {
       cache.clear();
     }
@@ -36,7 +51,7 @@ export const parse = (t) => {
 };
 export const setSqlParser = (fn) => {
   raw = fn;
-  cache.clear();
+  setTableNames(null);
 };
 
 export const DUMMY = /^(dual|sysdummy1|sysdummyu|sysdummye)$/i;
@@ -227,7 +242,12 @@ export function regexRefs(text) {
   while ((m = RX.exec(text))) {
     const op = /^(from|join)/i.test(m[1]) ? 'R' : /^(into|merge)/i.test(m[1]) ? 'C' : /^update/i.test(m[1]) ? 'U' : 'D';
     const p = m[2].replace(/"/g, '').split('.');
-    refs.push({ t: p[p.length - 1].toLowerCase(), s: p.length > 1 ? p[0] : undefined, op });
+    const s = p.length > 1 ? p[0] : undefined;
+    let t = p[p.length - 1].toLowerCase();
+    if (tableNames && s) {
+      t = tableNames.ref(t, s);
+    }
+    refs.push({ t, s, op });
   }
   return refs;
 }

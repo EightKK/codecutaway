@@ -72,8 +72,7 @@ export function defineRows(cx) {
   P.rowE = rowE;
   const colT = (x) => (x.en ? [T.inst(x.en)] : x.an ? P.annT(x.m, x.an).filter((t) => t.k !== 'none') : PT(x.ty || ''));
   const fkCol = (M, R, r) =>
-    r.fk ||
-    [...M.cols.values()].find((x) => x.fk && (x.fk.split('.').slice(-2)[0] === R.t || x.fk.split('.')[0] === r.m.n))?.c;
+    r.fk || [...M.cols.values()].find((x) => x.fk && (P.fkTable(x.fk) === R.t || x.fk.split('.')[0] === r.m.n))?.c;
   Object.assign(cx, { rowE, eq, colT, fkCol });
 }
 

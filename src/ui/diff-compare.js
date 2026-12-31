@@ -3,6 +3,7 @@ import { crud } from './detail.js';
 import { num } from './dom.js';
 import { both, jp, title } from './kinds.js';
 import { closure, withG } from './model.js';
+import { bodyText, codeText } from './code-text.js';
 import { annotation } from './strip.js';
 import { ctxText, exOf, opIn, opNm, updatesOf, uses, wtText } from './updates.js';
 
@@ -22,22 +23,12 @@ export const NOTE = {
   api: 'API の追加・削除と、処理するメソッドの変更です。',
   fn: '宣言、処理の内容、呼び出し先の変更です。コメント、空白、改行だけの変更は含みません。',
   rest: 'メソッド・関数以外の部分（フィールド、定数、アノテーション、画面のテンプレートなど）の変更です。',
-  tb: 'カラム、型、制約、論理名、インデックス、トリガー、ビューの参照元の変更です。',
+  tb: 'カラム、型、既定値、制約、論理名、インデックス、トリガー、ビューの参照元の変更です。',
   crud: 'API・定期処理ごとに、操作するカラムの増減を表示します。C 登録、R 参照、U 更新、D 削除。',
   val: 'API・定期処理ごとに、カラムに設定する値、条件、対象の行の変更を表示します。',
   aff: '追加・変更したメソッド・関数を呼び出している画面・API・定期処理です。削除したメソッドの呼び出し元も含みます。',
 };
 
-/** コメントと空白を除いた文字列。 */
-const strip = (t) =>
-  t
-    .replace(
-      /"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g,
-      (m) => (/^(\/|<!)/.test(m) ? ' ' : m),
-    )
-    .replace(/\s+/g, ' ')
-    .replace(/ ?([^\w$\u0080-\uffff]) ?/g, '$1')
-    .trim();
 const linesOf = (g) => {
   const c = new Map();
   return (f) => {
@@ -134,7 +125,7 @@ async function compareMethods(cx) {
     }
     const d = [];
     let s = 0;
-    if (strip(o.sig || '') !== strip(n.sig || '')) {
+    if (codeText(o.sig || '', o.f) !== codeText(n.sig || '', n.f)) {
       d.push(['宣言', o.sig, n.sig]);
     }
     // どちらかが SQL を除いて保存した解析結果の場合は、SQL を除いて比較する
@@ -145,9 +136,9 @@ async function compareMethods(cx) {
     if (bodyOf(B, n) && bodyOf(A, o) && has(A, o) && has(B, n)) {
       const q = txt(la, o);
       const z = txt(lb, n);
-      if (q !== z && strip(q) !== strip(z)) {
+      if (q !== z && codeText(q, o.f) !== codeText(z, n.f)) {
         s = 1;
-        if (!d.length || strip(q).slice(strip(q).indexOf('{')) !== strip(z).slice(strip(z).indexOf('{'))) {
+        if (!d.length || bodyText(q, o.f) !== bodyText(z, n.f)) {
           d.push('処理');
         }
       }
@@ -230,7 +221,7 @@ async function compareUnits(cx) {
     }
     const p = rest(la, o[0], o[1]);
     const q = rest(lb, n, ms);
-    if (p !== q && strip(p) !== strip(q)) {
+    if (p !== q && codeText(p, o[0].f) !== codeText(q, n.f)) {
       put('rest', 'chg', {
         n,
         o: o[0],
@@ -316,8 +307,20 @@ async function compareTables(cx) {
     const p = T(A);
     const q = T(B);
     const nm = (c) => c.n + (c.c ? `（${c.c}）` : '');
+    // 以前の形式の解析結果には、既定値、CHECK 制約と、カラムの定義に書いた UNIQUE がないため、比較しない
+    const old = (A.r.v || 0) < 6 || (B.r.v || 0) < 6;
     const cd = (c) =>
-      [c.ty, c.pk ? '主キー' : '', c.nn && !c.pk ? 'NOT NULL' : '', (c.src || []).join('、')].filter(Boolean).join(' ');
+      [
+        c.ty,
+        c.pk ? '主キー' : '',
+        c.nn && !c.pk ? 'NOT NULL' : '',
+        c.df && !old ? `既定値 ${c.df}` : '',
+        (c.src || []).join('、'),
+      ]
+        .filter(Boolean)
+        .join(' ');
+    const list = (n, k) =>
+      !old ? n[k] || [] : k === 'ck' ? [] : (n[k] || []).filter((x) => k !== 'idx' || x.n || !x.u || x.cols.length > 1);
     for (const [i, n] of q) {
       const o = p.get(i);
       if (!o) {
@@ -349,10 +352,11 @@ async function compareTables(cx) {
       for (const [k, t, f] of [
         ['idx', 'インデックス', (x) => `${x.n || ''}（${x.cols.join('、')}）${x.u ? ' 一意' : ''}`],
         ['fks', '外部キー', (x) => `${x.cols.join('、')} → ${x.t}（${(x.r || []).join('、')}）`],
+        ['ck', 'CHECK 制約', (x) => `${x.n ? x.n + '　' : ''}${x.x}`],
         ['trg', 'トリガー', (x) => `${x.n}（${x.ev}）${JSON.stringify(x.v || {})}`],
       ]) {
-        const a = (o[k] || []).map(f);
-        const b = (n[k] || []).map(f);
+        const a = list(o, k).map(f);
+        const b = list(n, k).map(f);
         const x = a.filter((v) => !b.includes(v));
         const y = b.filter((v) => !a.includes(v));
         if (x.length || y.length) {

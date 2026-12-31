@@ -206,7 +206,8 @@ export async function linkTests(cx) {
     di,
     C,
     J2,
-    tables,
+    tableId,
+    ddl,
     colsOf0,
     pyFiles,
     eps,
@@ -268,9 +269,10 @@ export async function linkTests(cx) {
                       colsOf: colsOf0,
                       tables: () => ({
                         get: (k) => {
-                          const id = tables.get(k);
+                          const id = tableId(k);
                           return id ? nIdx.get(id).n : null;
                         },
+                        define: (l) => ddl.names.defineAll(l),
                       }),
                       selRow: () => null,
                       plug: (P) => pyTestHooks(P, cx.pyUrl),
