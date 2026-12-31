@@ -700,6 +700,19 @@ table.t td.m {
   font-family: var(--mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  /* 列の幅が1文字分まで狭くならないようにする。--mw は dom.js で設定する */
+  min-width: calc(var(--mw, 0) * 1ch + 9px);
+}
+/* テーブルのカラムの一覧。論理名と制約 */
+table.t.cols th,
+table.t.cols td {
+  padding-inline: 4px;
+}
+table.t.cols td:nth-child(2) {
+  min-width: 5.85em;
+}
+table.t.cols td:nth-child(5):not(.m) {
+  min-width: 6em;
 }
 .scr {
   overflow-x: auto;
@@ -1173,7 +1186,7 @@ dialog .act {
 }
 .uw table {
   width: 100%;
-  min-width: 1200px;
+  min-width: 1400px;
 }
 .uw thead th,
 .uw thead th:first-child {
@@ -1195,6 +1208,9 @@ dialog .act {
   vertical-align: top;
   overflow-wrap: anywhere;
   max-width: 380px;
+}
+.uw:not(.qw, .iw) td:nth-child(-n + 2) {
+  min-width: 15em;
 }
 .uw td .lnk {
   overflow-wrap: anywhere;
@@ -1840,6 +1856,9 @@ table.dsm tr.on > * {
   overflow-wrap: anywhere;
 }
 /* トランザクション・参照条件・AI向けの出力 */
+.txl table.t.card td:nth-child(3) {
+  min-width: 24em;
+}
 .sqf.tr {
   border-color: var(--k-svc);
   background: color-mix(in srgb, var(--k-svc) 5%, transparent);
@@ -2167,7 +2186,7 @@ details.mk > summary::-webkit-details-marker {
   margin: 0 4px;
 }
 .uw.qw table {
-  min-width: 760px;
+  min-width: 900px;
   table-layout: fixed;
 }
 .uw.qw th:nth-child(1) {
@@ -2379,7 +2398,7 @@ table.t.mx tbody th {
   background: var(--line2);
 }
 .uw.qw.stl table {
-  min-width: 820px;
+  min-width: 1040px;
 }
 .uw.qw.stl th:nth-child(1) {
   width: 52px;
@@ -3208,17 +3227,17 @@ dialog.lic pre {
 .scd dl {
   margin: 6px 0;
 }
-.scr {
+.scw {
   display: grid;
   grid-template-columns: 7.5em 1fr;
   gap: 8px;
   padding: 3px 0;
   border-bottom: 1px solid var(--line2);
 }
-.scr dt {
+.scw dt {
   color: var(--tx2);
 }
-.scr dd {
+.scw dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -3237,6 +3256,9 @@ dialog.lic pre {
 }
 
 /* 共通化の候補 */
+.cw .dup td:nth-child(2) {
+  min-width: 11em;
+}
 .cw .dup td.n {
   width: 84px;
 }

@@ -125,7 +125,7 @@ function tileValue(st, v, env) {
   if (d) {
     return () => tilesOf(st, d, env);
   }
-  return () => (v ? [cx.T(v) || v] : []);
+  return () => (v ? [cx.T(v, env.q) || v] : []);
 }
 function tilesOf(st, d, env, more = new Map()) {
   const q = pageAt(st.cx, d.u, env.q.f.path);

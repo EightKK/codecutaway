@@ -241,7 +241,7 @@ export function indexFunctions(cx) {
 
 /** 名前の定義元と、文言・文字列の候補を求める処理を用意する。 */
 export function defineSymbols(cx) {
-  const { i18n, auto, autoDef, prog, ck } = cx;
+  const { i18n, i18nLocal, auto, autoDef, prog, ck } = cx;
 
   // 2. 値の評価
   const real = (s) => {
@@ -338,9 +338,11 @@ export function defineSymbols(cx) {
       : vs;
   /** 文言。キーの一部が実行時に決まる場合（t(`a.b.${x}`)）は、当てはまる文言をすべて返す。 */
   const i18nPat = new Map();
-  const i18nOf = (k) => {
+  /** 部品の <i18n> ブロックで定義した文言。f は、型検査に使用するファイルの名前。 */
+  const i18nIn = (f) => i18nLocal.get(f.replace(/^\//, '').replace(/(\.vue)\.ts$/, '$1'));
+  const i18nOf = (k, f = '') => {
     if (!/\{[^}]*\}/.test(k || '')) {
-      const v = i18n.get(k);
+      const v = i18nIn(f)?.get(k) ?? i18n.get(k);
       return v ? [v] : [];
     }
     if (!/^[\w-]+\.[\w.-]*\{/.test(k)) {
@@ -372,7 +374,7 @@ export function defineSymbols(cx) {
   const symMemo = new Map();
   cx.budget = 0;
   const LIMIT = 3000; // 1回の評価で展開する式の数の上限
-  Object.assign(cx, { real, symAt, UNK, lit, strs, cat, seg, i18nOf, symMemo, LIMIT });
+  Object.assign(cx, { real, symAt, UNK, lit, strs, cat, seg, i18nIn, i18nOf, symMemo, LIMIT });
 }
 
 /** 式の値の候補を求める。 */
@@ -704,7 +706,7 @@ export function defineReturns(cx) {
     const last = nm.split('.').pop();
     if ((last === 't' || last === '$t') && n.arguments.length) {
       const ks = strs(ev(n.arguments[0], env, d + 1));
-      const r = ks.flatMap(i18nOf).filter(Boolean);
+      const r = ks.flatMap((k) => i18nOf(k, n.getSourceFile().fileName)).filter(Boolean);
       return r.length ? r.map((s) => ({ s })) : UNK;
     }
     if (REACT.has(nm) || nm === 'useState') {

@@ -1,7 +1,7 @@
 // 画面・API・Java・テーブルをつなぎ、1つのグラフにする。
 import { META, TSCONFIG, want } from '../common/filter.js';
 import { trimBlocks } from '../common/flow.js';
-import { messages } from '../front/html.js';
+import { Messages } from '../common/messages.js';
 import { analyzeGwt } from '../java/gwt.js';
 import { annName, litParam } from './common.js';
 import { diagnose, prefixes, scan, unknownCalls } from './diag.js';
@@ -207,7 +207,7 @@ async function loadPython(cx) {
 async function prepareLinks(cx) {
   const { edges, nIdx, node, issue, tick, guard, orm, J, GH, mNode, addVirtual, J2, tables, mkTable, L } = cx;
 
-  const msg = messages(cx.files);
+  const msg = new Messages(cx.files);
   const GW = GH
     ? guard('GWT', null, () =>
         analyzeGwt({

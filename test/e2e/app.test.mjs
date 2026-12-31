@@ -112,6 +112,58 @@ describe('ブラウザーでの操作', () => {
     }
   });
 
+  it('タブのアイコンを、外部と通信せずに表示する', async () => {
+    const width = await page.evaluate(async () => {
+      const image = new Image();
+      image.src = document.querySelector('link[rel=icon]').href;
+      await image.decode();
+      return image.src.startsWith('data:') && image.naturalWidth;
+    });
+    assert.ok(width > 0);
+  });
+
+  it('テーブルのカラムの名前と型を、読める幅で表示する', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'a.sql': `CREATE TABLE m_item (item_id bigint PRIMARY KEY);
+CREATE TABLE m_item_link (item_link_id bigint PRIMARY KEY, common_item_id bigint NOT NULL REFERENCES m_item (item_id),
+conversion_rate numeric(18,9) NOT NULL DEFAULT 1);
+COMMENT ON COLUMN m_item_link.common_item_id IS 'グループ共通品目';`,
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.evaluate(() => {
+      location.hash = encodeURIComponent('t:m_item_link');
+    });
+    await p.waitForSelector('.detail table.cols');
+    const { lines, list, table } = await p.evaluate(() => {
+      const rows = [...document.querySelectorAll('.detail table.cols tr')].slice(1);
+      const count = (td) => {
+        const range = document.createRange();
+        range.selectNodeContents(td);
+        const l = [...range.getClientRects()].filter((r) => r.width);
+        const height = Math.max(...l.map((r) => r.bottom)) - Math.min(...l.map((r) => r.top));
+        return Math.round(height / Math.max(...l.map((r) => r.height)));
+      };
+      const box = document.querySelector('.detail table.cols');
+      return {
+        lines: rows.map((r) => [count(r.cells[0]), count(r.cells[3])]),
+        list: box.parentElement.clientWidth,
+        table: box.offsetWidth,
+      };
+    });
+    assert.deepEqual(lines, [
+      [1, 1],
+      [1, 1],
+      [1, 1],
+    ]);
+    assert.ok(table >= list, '表の幅が、詳細の幅より狭い');
+    await p.close();
+  });
+
   it('CRUD 表に、API ごとのテーブルの操作を表示する', async () => {
     const text = await open('データ', 'CRUD表');
     assert.match(text, /\/stocks\/\{product_code\}\/receive/);

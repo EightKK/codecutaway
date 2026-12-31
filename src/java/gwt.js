@@ -1,4 +1,5 @@
 // GWT・SmartGWT の画面。部品のイベント、UiBinder、DataSource、HTTP の呼び出しを対応付ける。
+import { langOf, parseProperties, rank } from '../common/messages.js';
 import { GWT_LIB as G, GWT_UI as UI } from '../common/gwt-lib.js';
 import { kids, ln, text, walk } from '../common/xml.js';
 import { gwtScreens } from './gwt-screen.js';
@@ -176,26 +177,18 @@ function collectMessages(cx) {
       c.acc & 0x200 &&
       isSubX(C, c.name, /^com\/google\/gwt\/i18n\/client\/(Constants|ConstantsWithLookup|Messages|Localizable)$/)
     ) {
-      const p = files
-        .filter(
-          (f) =>
-            f.path.endsWith(c.name.split('$')[0] + '.properties') ||
-            f.path.endsWith(c.name.split('$')[0] + '_ja.properties'),
-        )
-        .sort((a, b) => b.path.length - a.path.length);
-      const m = new Map();
-      for (const f of p) {
-        // 行末が \\ の場合は、次の行に続く
-        for (const x of f.text.replace(/\\\r?\n[ \t]*/g, '').split(/\r?\n/)) {
-          const q = /^\s*([^#!\s:=][^\s:=]*)\s*[:=]?\s*(.*)$/.exec(x);
-          if (q && !m.has(q[1])) {
-            m.set(q[1], unescape(q[2]));
-          }
-        }
-      }
+      // 日本語、言語の指定なし、注釈の既定の文言、そのほかの言語の順に使用する
+      const own = c.name.split('$')[0];
+      const re = new RegExp(`(^|/)${own.replace(/\W/g, '\\$&')}(_[A-Za-z]{2,4})*\\.properties$`);
+      const l = files
+        .filter((f) => f.text !== undefined && re.test(f.path))
+        .map((f) => ({ r: rank(langOf(f.path)), m: parseProperties(f.text) }))
+        .sort((a, b) => b.r - a.r);
+      const find = (k, ok) => l.find((x) => ok(x.r) && x.m.get(k))?.m.get(k);
       for (const z of c.methods) {
-        const a = z.anns.find((y) => /Default(StringValue|Message)$/.test(y.t));
-        const v = m.get(z.n) || a?.a.value;
+        const at = (re) => z.anns.find((y) => re.test(y.t))?.a.value;
+        const k = at(/i18n\/client\/LocalizableResource\$Key;?$/) || z.n;
+        const v = find(k, (r) => r > 0) || at(/Default(StringValue|Message)$/) || find(k, (r) => !r);
         if (v) {
           consts.set(z.id, v);
         }
@@ -203,13 +196,6 @@ function collectMessages(cx) {
     }
   }
   Object.assign(cx, { C, http, navs, ui, comp, consts, E });
-}
-
-/** .properties のファイルのエスケープを、元の文字に変換する。 */
-function unescape(t) {
-  return t.replace(/\\(?:u([\da-f]{4})|(.))/gi, (z, h, c) =>
-    h ? String.fromCharCode(parseInt(h, 16)) : ({ n: '\n', t: '\t', r: '', f: '' }[c] ?? c),
-  );
 }
 
 /** クライアント側のクラスと画面を集める。 */

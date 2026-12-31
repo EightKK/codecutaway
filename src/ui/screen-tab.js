@@ -320,7 +320,7 @@ function mark(cx) {
 }
 
 // ---------- 詳細 ----------
-const row = (t, ...c) => h('div', { cls: 'scr' }, h('dt', null, t), h('dd', null, ...c));
+const row = (t, ...c) => h('div', { cls: 'scw' }, h('dt', null, t), h('dd', null, ...c));
 const nodeLink = (id, t) =>
   G.N.has(id) ? h('button', { cls: 'lnk', onclick: () => go(id) }, t || title(G.N.get(id))) : t;
 const place = (cx, n) => {

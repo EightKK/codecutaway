@@ -4,6 +4,7 @@ import { includeOf, included, insertOf, layouts, macro, sharedTiles, tagFile } f
 import { pathIn } from './web-path.js';
 import { isJava, javaExpr, nest, scriptVars } from './web-scriptlet.js';
 import { composite, loopEnv } from './web-composite.js';
+import { messageOf, refText } from './web-messages.js';
 import { MESSAGE, bound, fixedList, tagOf } from './web-tags.js';
 
 const SKIP =
@@ -266,23 +267,28 @@ function condition(x, n) {
   return c !== undefined ? { t: c === '*' ? 'それ以外' : bare(c) } : null;
 }
 
-/** 文字と式が混在する文字列を、文字と値に分ける。 */
-function split(st, src, env) {
+/** 文字と式が混在する文字列を、文字と値に分ける。marked の場合は、#{…} の文言を { m } にする。 */
+function split(st, src, env, marked) {
   const s = src.replace(
     /[%$]?\{\s*getText\(\s*['"]?([\w.-]+)['"]?\s*(?:,\s*\{?([^{}()]*)\}?)?\s*\)\s*\}/g,
-    (z, k, a) => (a ? `{${a}}` : st.cx.T(k) || k),
+    (z, k, a) => (a ? `{${a}}` : st.cx.T(k, env.q) || k),
   );
   const o = [];
   let p = 0;
-  for (const m of s.matchAll(/#\{([^{}]*)\}|\[?[[(]?\{([^{}]*)\}[\])]?\]?/g)) {
+  for (const m of s.matchAll(/(?:\[[[(])?#\{((?:[^{}]|\{[^{}]*\})*)\}(?:[\])]\])?|\[?[[(]?\{([^{}]*)\}[\])]?\]?/g)) {
     if (m.index > p) {
       o.push(s.slice(p, m.index));
     }
     p = m.index + m[0].length;
     if (m[1] !== undefined) {
-      const k = m[1].replace(/\(.*\)$/, '').trim();
-      const t = st.cx.T(k) || (/^\w+\./.test(k) && st.cx.T(k.replace(/^\w+\./, '')));
-      o.push(t || (jsfOf(env.q) ? value(st, m[1], env) : k));
+      const jsf = jsfOf(env.q);
+      const t = refText(st.cx, env.q, m[1], jsf);
+      if (t === null && jsf) {
+        o.push(value(st, m[1], env));
+      } else {
+        const l = t === null ? [m[1].replace(/\(.*\)$/s, '').trim()] : t.mix ? split(st, t.t, env) : [t.t];
+        o.push(...(marked ? [{ m: l }] : l));
+      }
     } else {
       o.push(value(st, m[2], env));
     }
@@ -340,15 +346,23 @@ function thText(st, v, env) {
   if (/^'[^']*'$/.test(s)) {
     return [s.slice(1, -1)];
   }
-  const l = split(st, s.replace(/^\|([\s\S]*)\|$/, '$1'), env);
+  const cond = /#\{/.test(s) && /^[^?]*\?(?!:)\s*([\s\S]*?)(?:\s+:\s[\s\S]*)?$/.exec(s);
+  if (cond && !/^[|#]/.test(s)) {
+    // 条件で文言が変わる場合は、条件を満たす場合の文言を見本とする
+    return thText(st, cond[1].replace(/^\(([\s\S]*)\)$/, '$1'), env);
+  }
+  const l = split(st, s.replace(/^\|([\s\S]*)\|$/, '$1'), env, true);
   if (/^\|/.test(s)) {
-    return l;
+    return l.flatMap((x) => x.m || [x]);
   }
   if (/\}\s*\?|\?\s*[#$]?\{/.test(s)) {
-    return l.filter((x) => typeof x !== 'string').slice(0, 1);
+    return l
+      .filter((x) => typeof x !== 'string')
+      .slice(0, 1)
+      .flatMap((x) => x.m || [x]);
   }
   return l
-    .map((x) => (typeof x === 'string' ? [...x.matchAll(/'([^']*)'/g)].map((m) => m[1]).join('') : x))
+    .flatMap((x) => (typeof x === 'string' ? [[...x.matchAll(/'([^']*)'/g)].map((m) => m[1]).join('')] : x.m || [x]))
     .filter((x) => x !== '');
 }
 export const pack = (l) => (l.length === 1 ? l[0] : l.length ? { x: l } : '');
@@ -396,8 +410,12 @@ function element(st, x, n, env) {
     return plain(st, x, n, e).map((c) => (c.n ? { ...c, r: 1 } : c));
   }
   if (MESSAGE.test(n)) {
-    const t = q.msgOf(x);
-    return t ? [t] : [];
+    // キーを変数で指定している場合は、変数の値を求める
+    const key = a.key || a.code || a.name || '';
+    const l = /\{/.test(key) ? split(st, key, env) : [];
+    const known = l.length && l.every((y) => typeof y === 'string');
+    const { t, mix } = messageOf(cx, q, known ? { ...x, a: { ...a, key: l.join('') } } : x);
+    return !t ? [] : mix ? split(st, t, env) : [t];
   }
   if (VALUE.test(n)) {
     const v = a.value ?? a.expression ?? [a.name, a.property].filter(Boolean).join('.');
@@ -492,11 +510,11 @@ export function plain(st, x, n, env) {
   if (/^(submit|reset)$/.test(type) && n.includes(':')) {
     // ボタンの文言は、属性・メッセージのキー・タグの中の文字列のいずれかで指定する
     const t = pack(k.filter((y) => typeof y === 'string' || !y.n));
-    out.value = (a.key && st.cx.T(a.key)) || out.value || t || (type === 'reset' ? 'Reset' : 'Submit');
+    out.value = (a.key && st.cx.T(a.key, q, x)) || out.value || t || (type === 'reset' ? 'Reset' : 'Submit');
     k.length = 0;
   } else if (/^(button|a|label)$/.test(tag) && n.includes(':') && !k.length && (a.value || a.label || a.key)) {
     const v = a.value ?? a.label;
-    k.push(...((a.key && st.cx.T(a.key) && [st.cx.T(a.key)]) || (v ? split(st, v, e) : [])));
+    k.push(...((a.key && st.cx.T(a.key, q, x) && [st.cx.T(a.key, q, x)]) || (v ? split(st, v, e) : [])));
     delete out.value;
   }
   // 選択肢を属性で指定する書き方
@@ -533,7 +551,7 @@ export function plain(st, x, n, env) {
   }
   // Struts 2 のタグは、項目名を一緒に表示する
   if (/^s:/.test(n)) {
-    const lb = (fd || n === 's:label') && (a.label || a.key) ? fd?.lb || a.label || st.cx.T(a.key) || a.key : '';
+    const lb = (fd || n === 's:label') && (a.label || a.key) ? fd?.lb || a.label || st.cx.T(a.key, q, x) || a.key : '';
     return struts(group ? { n: 'span', l: x.l, f, k: group } : o, { lb, type, rows: env.rows, l: x.l, f });
   }
   return group || [o];

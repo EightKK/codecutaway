@@ -1,12 +1,13 @@
 // HTML・JSP・Thymeleaf・jQuery などの画面の解析。
 import { base, isClassic, isLib, scanHtml } from './html.js';
+import { bundleOf, messageOf, refText } from './web-messages.js';
 import { MESSAGE, bound, guessField, jsfField, tagFields } from './web-tags.js';
 import { defineEvaluator, indexFunctions } from './web-eval.js';
 import { defineFormLookup, defineRequestFields } from './web-forms.js';
 import { defineEvents, finishWeb, linkEvents, linkMarkup, linkRequests } from './web-link.js';
 
-export function analyzeWeb({ files, conf, msg, eventsOnly }) {
-  const cx = { files, conf, msg, eventsOnly };
+export function analyzeWeb({ files, conf, msg, eventsOnly, views = [], superOf }) {
+  const cx = { files, conf, msg, eventsOnly, views, superOf };
   collectPages(cx);
   readTemplates(cx);
   linkScripts(cx);
@@ -42,7 +43,30 @@ function collectPages(cx) {
   const pages = files.filter((f) => /\.(jsp|jspx|jspf|tag|html?|xhtml|ftl)$/i.test(f.path) && !isLib(f));
   const js = files.filter((f) => isClassic(f) && !isLib(f) && f.text.length < 1.5e6);
   const all = [...pages.map((f) => f.path)];
-  const T = (k) => msg.get(k);
+  // 画面を表示する Action のクラスと、その継承元。Struts 2 の、クラスごとの文言を選択するために使用する
+  let shown = null;
+  const near = (p) => {
+    if (!shown) {
+      shown = new Map();
+      for (const v of cx.views) {
+        const c = /^j:([^.]+)\./.exec(v.s)?.[1];
+        const to = c && /\.\w+$/.test(v.to || '') && findPage(v.to);
+        if (to) {
+          const l = shown.get(to) || [];
+          for (let k = c; k && !/^java\//.test(k) && !l.includes(k); k = cx.superOf?.(k)) {
+            l.push(k);
+          }
+          shown.set(to, l);
+        }
+      }
+    }
+    return shown.get(p);
+  };
+  /** 文言。q は画面（省略した場合は解析中の画面）、x はタグ、b は文言のファイルの名前。 */
+  const T = (k, q = cx.now, x = null, b = '') =>
+    k
+      ? msg.get(k, () => (q ? { page: q.f.path, near: near(q.f.path), bundle: b || bundleOf(cx, q, x) } : {}))
+      : undefined;
   const root = (p) => {
     const m =
       /^(.*?(?:src\/main\/webapp|WebContent|WebRoot|webapp|\/war|src\/main\/resources\/(?:templates|static|public|META-INF\/resources)))(\/.*)$/.exec(
@@ -121,10 +145,10 @@ function readTemplates(cx) {
   };
   const bean = (c) =>
     conf.stripes?.get(c) || [...(conf.stripes || [])].find(([k]) => k.endsWith('.' + c.split('.').pop()))?.[1];
-  const label = (v) =>
+  const label = (v, q = cx.now) =>
     (v || '')
       .replace(/\[\[[^\]]*\]\]|\[\([^)]*\)\]/g, '')
-      .replace(/^#\{([^}(]+)(\(.*\))?\}$/, (z, k) => T(k.trim()) || T(k.trim().replace(/^\w+\./, '')) || k)
+      .replace(/^#\{([\s\S]*)\}$/, (z, k) => refText(cx, q, k)?.t ?? k.replace(/\(.*\)$/s, ''))
       .replace(/^\{getText\((.*?)\)\}$/, (z, k) => T(k.replace(/['"]/g, '')) || k)
       .replace(/\{[^}]*\}/g, '')
       .replace(/[:：*※]\s*$/, '')
@@ -141,11 +165,25 @@ function readTemplates(cx) {
       continue;
     }
     const { els } = h;
+    const now = { f, els };
+    cx.now = now;
+    // Thymeleaf の文言は、タグの中に書いた見本の文字列より優先する
+    const thMsg = (y) => {
+      const v = y.a?.['th:text'] ?? y.a?.['data-th-text'];
+      return /^\s*#\{/.test(v || '') ? label(v.trim(), now) : '';
+    };
     const textIn = (x) => {
-      let o = '';
+      let o = thMsg(x);
+      if (o) {
+        return o;
+      }
       for (let i = x.i + 1; i < x.end; i++) {
         const y = els[i];
-        if (y.t) {
+        const t = y.n && thMsg(y);
+        if (t) {
+          o += ' ' + t;
+          i = Math.max(i, y.end - 1);
+        } else if (y.t) {
           o += ' ' + y.t;
         } else {
           const k = msgOf(y);
@@ -158,11 +196,11 @@ function readTemplates(cx) {
     };
     const msgOf = (y) =>
       MESSAGE.test(y.n)
-        ? T(y.a.key || y.a.code || y.a.name) || y.a.text || y.a.key || y.a.code || y.a.name
+        ? messageOf(cx, now, y).t
         : /^(c:out|s:property|bean:write)$/.test(y.n)
           ? ''
           : y.a['th:text']
-            ? label(y.a['th:text'])
+            ? label(y.a['th:text'], now)
             : '';
     const ti = els.find((x) => x.n && /^title$/i.test(x.n));
     const h1 = els.find((x) => x.n && /^h[12]$/i.test(x.n));
@@ -297,12 +335,12 @@ function readTemplates(cx) {
       }
       const lb =
         label(a.label || a['aria-label']) ||
-        (a.key && T(a.key)) ||
+        (a.key && T(a.key, cx.now, x)) ||
         labels.get(a.id) ||
         label(a.title) ||
         labels.get(nm) ||
         (ty === 'hidden' ? '' : near(x)) ||
-        label(a.placeholder) ||
+        label(a.placeholder ?? a['th:placeholder'] ?? a['data-th-placeholder']) ||
         nm ||
         a.id;
       fields.push({ x, n: nm, id: a.id || a.styleId, lb, ty, v: a.value, l: x.l });

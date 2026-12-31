@@ -28,8 +28,14 @@ export const h = (tag, props, ...kids) => {
     e.style.setProperty('--pl', phw(props.placeholder));
   }
   add(e, kids);
+  if (tag === 'td' && e.classList.contains('m')) {
+    e.style.setProperty('--mw', wordLength(e.textContent));
+  }
   return e;
 };
+/** 途中で改行しない文字数。長い単語は、複数の行に分けて表示できるようにする。 */
+const WORD_MAX = 16;
+const wordLength = (t) => Math.min(WORD_MAX, Math.max(0, ...t.split(/\s+/).map((x) => x.length)));
 /** 入力欄の案内文が見切れない幅。 */
 const phw = (t) => [...t].reduce((a, c) => a + (c < '\u0100' ? 0.7 : 1), 0).toFixed(1) + 'em';
 const SVG = new Set(['path', 'g', 'text', 'defs', 'marker', 'rect']);
