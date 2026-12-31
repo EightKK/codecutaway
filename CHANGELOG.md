@@ -2,7 +2,7 @@
 
 バージョンの付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
-## 未公開
+## 1.2.0
 
 ### 変更
 
