@@ -428,6 +428,9 @@ function callConfigured(ca) {
   return false;
 }
 
+/** 関数の中に、リクエストを送信する可能性のある処理があることを表す名前。 */
+const SENDS = /fetch|axios|ajax|request|http|api|client|send|call|invoke|query|\.(get|post|put|patch|delete|head)\(/i;
+
 /** API の呼び出しの、HTTP メソッドと URL を求める。 */
 function callRequest(ca) {
   const { n, h, e, line, nm, ev, strs, isFn, cx, urlProp, returns, optMethod, METH, http, GEN, maker } = ca;
@@ -436,6 +439,11 @@ function callRequest(ca) {
   ca.m = METH.exec(nm)?.[1]?.toUpperCase();
   if (ca.m === 'DEL') {
     ca.m = 'DELETE';
+  }
+  // getUsers や deleteItem のように、名前の先頭だけがメソッドと一致する関数
+  ca.word = !!ca.m && !/^(get|post|put|patch|delete|del|head)(_?(json|form|raw|blob|text|data))?$/i.test(nm);
+  if (ca.word && ca.tg.some((t) => t.body && !SENDS.test(t.body.getText()))) {
+    return true;
   }
   const mk = ca.m || GEN.test(nm) || !nm ? null : maker(e);
   if (!ca.m && /^\$(get|post|put|patch|delete|head)$/.test(nm)) {
@@ -524,7 +532,12 @@ function callResolved(ca) {
     );
   }
   if (nm !== 'open' && (g || httpish(n))) {
-    us = us.map(lead);
+    // tableApi.getColumn('status') のような、URL ではない値を除く
+    us = us.map((s) => (ca.word && !s.includes('/') ? s : lead(s)));
+  }
+  if (ca.word && !httpish(n)) {
+    // 固定の部分がない値は、URL かどうかを判定できない
+    us = us.filter((s) => s.includes('\u0001') || /\w/.test(s.replace(/\{[^}]*\}/g, '')));
   }
   const good = us.filter(looksUrl);
   if (!good.length) {

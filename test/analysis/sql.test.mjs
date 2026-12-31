@@ -31,6 +31,33 @@ describe('DDL の解析', () => {
     );
     assert.equal(tables.get('lot').d, 'ロット');
   });
+
+  it('SQL*Plus と psql のコマンドの直後にある定義を読み取る', async () => {
+    const commands = [
+      'REM 部品; のテーブル',
+      "rem the item's table",
+      'PROMPT Creating table ...',
+      'SET DEFINE OFF',
+      'WHENEVER SQLERROR EXIT FAILURE',
+      'SPOOL install.log',
+      '@@common.sql',
+      '\\connect sample',
+    ];
+    for (const command of commands) {
+      const tables = await tablesOf(
+        `${command}\nCREATE TABLE item (id int);\n\n${command}\nCREATE TABLE lot (id int);\n`,
+      );
+      assert.deepEqual([...tables.keys()].sort(), ['item', 'lot'], command);
+      assert.equal(tables.get('lot').l, 5, command);
+    }
+  });
+
+  it('SQL の SET の次にある定義を読み取る', async () => {
+    const tables = await tablesOf(
+      'SET @OLD_MODE=@@SQL_MODE,\n SQL_MODE="";\nSET NAMES utf8;\nset search_path = public;\nCREATE TABLE lot (id int);',
+    );
+    assert.deepEqual([...tables.keys()], ['lot']);
+  });
 });
 
 describe('マイグレーション', () => {

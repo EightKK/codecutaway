@@ -1,6 +1,13 @@
 // MySQL・Oracle・Db2 の SQL と DDL を、PostgreSQL の構文に変換する。変換できない場合は null を返す。
 import { rawExpr } from './expr.js';
 
+/**
+ * SQL ではない、SQL*Plus と psql のコマンドの行。文末の「;」がないため、除かないと次の文とつながる。
+ * SQL の SET は複数行に分けて書く場合があるため、値の代入（=）を含む行は対象にしない。
+ */
+export const CLIENT_COMMAND =
+  /^[ \t]*(?:(?:rem|remark|prompt)(?![\w$])[^\n]*|set[ \t]+[^;=(@\n]*|(?:spool|whenever|exit|quit|connect|disconnect|define|undefine|accept|column|variable|clear|show|host|pause)\b[^;\n]*|@@?[\w./~&\\:$-]+[^;=\n]*|\\[a-z!?][^\n]*)(?=\n|$)/i;
+
 const KW = /\b(select|insert|update|delete|merge|from|where|values|with)\b/i;
 /** 文字列・コメント・引用符付きの名前を退避して、残りの部分だけを書き換える。 */
 function outside(sql, fn) {
@@ -378,7 +385,7 @@ export function splitDialect(text) {
       flush(i + 2);
       return;
     }
-    if (/^\s*(set|prompt|spool|whenever|exit|connect|define|rem)\b[^;]*$/i.test(ln) && !buf.join('').trim()) {
+    if (CLIENT_COMMAND.test(ln) && !buf.join('').trim()) {
       return;
     }
     buf.push(ln);

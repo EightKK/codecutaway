@@ -387,9 +387,23 @@ export function defineDjangoUrls(cx) {
     const names = (P.urlNames = new Map());
     const vals = (b) => b;
     void vals;
+    // [*router.urls] は、構文解析では (*router).urls になる
+    const objOf = (n) => {
+      const o = F(n, 'object');
+      return o?.t === 'list_splat' ? o.c[0] : o;
+    };
+    /** DRF のルーターの urls。 */
+    const isRouter = (m, n) =>
+      n?.t === 'attribute' &&
+      Tx(m, F(n, 'attribute')) === 'urls' &&
+      !/admin\.site/.test(Tx(m, n)) &&
+      P.refOf(m, objOf(n))?.k === 'var';
     const listOf = (m, n, d = 0) => {
       if (!n || d > 6) {
         return [];
+      }
+      if (isRouter(m, n)) {
+        return [[m, n]];
       }
       if (n.t === 'list' || n.t === 'tuple') {
         return n.c.map((x) => [m, x]);
@@ -489,13 +503,30 @@ export function defineDjangoUrls(cx) {
         }
       }
     };
+    /** 変数に代入した View と、デコレーターで包んだ View（login_required(X.as_view()) など）から、元の View を求める。 */
+    const viewOf = (m, n, d = 0) => {
+      if (!n || d > 6) {
+        return [m, n];
+      }
+      if (n.t === 'call') {
+        if (/(^|\.)(as_view|include)$/.test(fnT(m, n)) || P.deref(P.refOf(m, F(n, 'function')))?.k === 'cls') {
+          return [m, n];
+        }
+        const a = posN(n)[0];
+        return a && a.t !== 'string' ? viewOf(m, a, d + 1) : [m, n];
+      }
+      const b = /^(identifier|attribute)$/.test(n.t) && !isRouter(m, n) ? P.refOf(m, n) : null;
+      return b?.k === 'var' && b.v?.t === 'call' ? viewOf(b.m, b.v, d + 1) : [m, n];
+    };
     const go = (m, l, pre, ns, d) => {
       for (const [mm, n] of l) {
         if (d > 8) {
           return;
         }
         if (n.t !== 'call') {
-          if (n.t === 'list_splat' || n.t === 'attribute' || n.t === 'identifier') {
+          if (isRouter(mm, n)) {
+            router(mm, n, pre);
+          } else if (n.t === 'list_splat' || n.t === 'attribute' || n.t === 'identifier') {
             go(mm, listOf(mm, n.t === 'list_splat' ? n.c[0] : n), pre, ns, d + 1);
           }
           continue;
@@ -507,7 +538,7 @@ export function defineDjangoUrls(cx) {
         const a = posN(n);
         const s = strOf(mm, a[0]) ?? '';
         const p = join(pre, rx(s, f !== 'path'));
-        const v = a[1] || kwN(mm, n, 'view');
+        const [vm, v] = viewOf(mm, a[1] || kwN(mm, n, 'view'));
         const nm = strOf(mm, kwN(mm, n, 'name'));
         if (nm) {
           names.set((ns ? ns + ':' : '') + nm, p);
@@ -515,15 +546,15 @@ export function defineDjangoUrls(cx) {
             names.set(nm, p);
           }
         }
-        const vf = fnT(mm, v);
+        const vf = fnT(vm, v);
         if (/(^|\.)include$/.test(vf)) {
           let x = posN(v)[0];
-          let ns2 = strOf(mm, kwN(mm, v, 'namespace'));
+          let ns2 = strOf(vm, kwN(vm, v, 'namespace'));
           if (x?.t === 'tuple') {
-            ns2 ||= strOf(mm, x.c[1]);
+            ns2 ||= strOf(vm, x.c[1]);
             x = x.c[0];
           }
-          const str = strOf(mm, x);
+          const str = strOf(vm, x);
           if (str) {
             const q =
               P.mods.find((k) => k.name.replace(/\//g, '.') === str) ||
@@ -533,15 +564,15 @@ export function defineDjangoUrls(cx) {
               const an = q.top.get('app_name')?.v;
               go(q, listV(q, 'urlpatterns'), p, ns2 || (an && strOf(q, an)) || ns, d + 1);
             }
-          } else if (x && /\.urls$/.test(Tx(mm, x))) {
-            router(mm, x, p);
+          } else if (x && /\.urls$/.test(Tx(vm, x))) {
+            router(vm, x, p);
           } else if (x) {
-            const b = P.refOf(mm, x);
+            const b = P.refOf(vm, x);
             if (b?.k === 'mod') {
               seen.add(b.m);
               go(b.m, listV(b.m, 'urlpatterns'), p, ns2 || ns, d + 1);
             } else {
-              go(mm, listOf(mm, x), p, ns2 || ns, d + 1);
+              go(vm, listOf(vm, x), p, ns2 || ns, d + 1);
             }
           }
           continue;
@@ -550,7 +581,7 @@ export function defineDjangoUrls(cx) {
           continue;
         }
         if (/\.as_view$/.test(vf)) {
-          const c = P.deref(P.refOf(mm, F(F(v, 'function'), 'object')))?.c;
+          const c = P.deref(P.refOf(vm, F(F(v, 'function'), 'object')))?.c;
           if (!c) {
             continue;
           }
@@ -558,8 +589,8 @@ export function defineDjangoUrls(cx) {
           if (mp?.t === 'dictionary') {
             const g = viewFns(c);
             for (const x of mp.c) {
-              const h = strOf(mm, F(x, 'key'));
-              const k = strOf(mm, F(x, 'value'));
+              const h = strOf(vm, F(x, 'key'));
+              const k = strOf(vm, F(x, 'value'));
               if (g.has(k)) {
                 add(g.get(k), [h.toUpperCase()], p, n.l, mm);
               }
@@ -572,8 +603,8 @@ export function defineDjangoUrls(cx) {
               const tn = P.attrD(c, 'template_name');
               const tv = tn?.v
                 ? strOf(tn.c.m, tn.v)
-                : kwN(mm, v, 'template_name')
-                  ? strOf(mm, kwN(mm, v, 'template_name'))
+                : kwN(vm, v, 'template_name')
+                  ? strOf(vm, kwN(vm, v, 'template_name'))
                   : EB(c, /^(ListView|DetailView|CreateView|UpdateView|DeleteView)$/) && viewM(c)
                     ? `${appD(c)}/${viewM(c).n.toLowerCase()}_${EB(c, /^ListView$/) ? 'list' : EB(c, /^DetailView$/) ? 'detail' : EB(c, /^DeleteView$/) ? 'confirm_delete' : 'form'}.html`
                     : null;
@@ -591,14 +622,20 @@ export function defineDjangoUrls(cx) {
           }
           continue;
         }
-        if (/\.urls$/.test(Tx(mm, v))) {
-          if (!/admin\.site/.test(Tx(mm, v))) {
-            router(mm, v, p);
+        if (/\.urls$/.test(Tx(vm, v))) {
+          if (!/admin\.site/.test(Tx(vm, v))) {
+            router(vm, v, p);
           }
           continue;
         }
-        const wr = (x) => (x.t === 'call' && !/as_view$/.test(fnT(mm, x)) ? wr(posN(x)[0] || x) : x);
-        const r = P.deref(P.refOf(mm, wr(v)));
+        const r = P.deref(P.refOf(vm, v));
+        if (r?.k === 'inst') {
+          // View をクラスのインスタンスで指定する書き方（フィードなど）
+          const g = ['__call__', 'items', 'get_object'].map((k) => P.findM(r.c, k)).find(Boolean);
+          if (g) {
+            add(P.unit(g, r.c), [g.n === '__call__' ? 'ANY' : 'GET'], p, n.l, mm);
+          }
+        }
         if (r?.k === 'fn') {
           const g = r.f;
           const av = g.dec.find(
@@ -617,7 +654,7 @@ export function defineDjangoUrls(cx) {
       }
     };
     const router = (m, x, p) => {
-      const o = F(x, 'object');
+      const o = objOf(x);
       const nm = Tx(m, o);
       let b = o.t === 'identifier' ? P.refOf(m, o) : null;
       const mm = b?.k === 'var' ? b.m : m;
