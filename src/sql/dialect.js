@@ -1,4 +1,6 @@
 // MySQL・Oracle・Db2 の SQL と DDL を、PostgreSQL の構文に変換する。変換できない場合は null を返す。
+import { rawExpr } from './expr.js';
+
 const KW = /\b(select|insert|update|delete|merge|from|where|values|with)\b/i;
 /** 文字列・コメント・引用符付きの名前を退避して、残りの部分だけを書き換える。 */
 function outside(sql, fn) {
@@ -425,10 +427,25 @@ export function ddlToPg(sql) {
     .replace(/\bautoincrement\b/gi, '')
     .replace(/\b(table|references|exists)(\s+)(user|order|group)\b/gi, '$1$2"$3"');
   const m =
-    /^\s*create\s+(?:global\s+temporary\s+|private\s+temporary\s+|column\s+|row\s+)?table\s+(?:if\s+not\s+exists\s+)?([^\s(]+)\s*\(/i.exec(
+    /^\s*create\s+(?:global\s+temporary\s+|private\s+temporary\s+|column\s+|row\s+)?table\s+(if\s+not\s+exists\s+)?([^\s(]+)\s*\(/i.exec(
       sql,
     );
   if (!m) {
+    const rt = /^\s*rename\s+table\s+([\s\S]+)$/i.exec(sql);
+    if (rt) {
+      return cut(rt[1]).map((x) => {
+        const [a, b] = x.split(/\s+to\s+/i);
+        return `alter table ${tn(a.trim())} rename to ${tn(b.trim().split('.').pop())}`;
+      });
+    }
+    // MySQL の「DROP INDEX 名前 ON テーブル」
+    const di = /^\s*drop\s+index\s+(\S+)\s+on\s+([^\s;]+)/i.exec(sql);
+    if (di) {
+      return [`alter table ${tn(di[2])} drop constraint ${tn(di[1])}`];
+    }
+    if (/^\s*alter\s+view\b/i.test(sql)) {
+      return [toPg(sql.replace(/^\s*alter\s+view/i, 'create or replace view'))];
+    }
     if (/^\s*create\s+(or\s+replace\s+)?(?:(?:no\s+)?force\s+)?(?:(?:non)?editionable\s+)?view\b/i.test(sql)) {
       return [
         toPg(
@@ -481,74 +498,7 @@ export function ddlToPg(sql) {
     }
     const at = /^\s*alter\s+table\s+(\S+)\s+([\s\S]*)$/i.exec(sql);
     if (at) {
-      const o = [];
-      const bd = at[2];
-      if (
-        /\bcomment\s*=?\s*'|\b(modify|change)\b|\badd\s+(unique\s+)?(index|key|fulltext)\b/i.test(bd) &&
-        !/^\s*(add|modify)\s*\(/i.test(bd)
-      ) {
-        for (const x of cut(bd)) {
-          let q = /^\s*comment\s*=?\s*('(?:[^'\\]|''|\\.)*')/i.exec(x);
-          if (q) {
-            o.push(`comment on table ${tn(at[1])} is ${q[1]}`);
-            continue;
-          }
-          q =
-            /^\s*(add|modify|change)\s+(?:column\s+)?(?!(?:unique\s+)?(?:index|key|fulltext|constraint|primary|foreign|unique)\b)(?:if\s+not\s+exists\s+)?([\s\S]+)$/i.exec(
-              x,
-            );
-          if (!q) {
-            const k =
-              /^\s*add\s+(?:constraint\s+(\S+)\s+)?(primary\s+key|foreign\s+key|unique)\s*(?:key|index)?\s*(?:[\w"]+\s*)?(\([^)]*\))\s*(references\s+\S+?\s*\([^)]*\))?/i.exec(
-                x,
-              );
-            if (k) {
-              o.push(`alter table ${tn(at[1])} add ${k[2]} ${low(k[3])} ${k[4] ? low(k[4]) : ''}`);
-            }
-            continue;
-          }
-          let d = q[2];
-          if (/^change$/i.test(q[1])) {
-            d = d.replace(/^\s*("[^"]*"|\S+)\s+/, '');
-          }
-          const nm = /^\s*("[^"]*"|[^\s(]+)/.exec(d)?.[1];
-          const c = /\bcomment\s+('(?:[^'\\]|''|\\.)*')/i.exec(d);
-          if (/^add$/i.test(q[1])) {
-            const w = colDef(
-              d.replace(/\bcomment\s+'(?:[^'\\]|''|\\.)*'/i, '').replace(/\s+(first|after\s+\S+)\s*$/i, ''),
-            );
-            if (w) {
-              o.push(`alter table ${tn(at[1])} add column if not exists ${w}`);
-            }
-          }
-          if (c && nm) {
-            o.push(`comment on column ${tn(at[1])}.${tn(nm)} is ${c[1]}`);
-          }
-        }
-        return o;
-      }
-      const ad = /^\s*add\s*\(([\s\S]*)\)[^)]*$/i.exec(bd);
-      const parts = ad ? cut(ad[1]).map((x) => 'add ' + x) : bd.split(/\s+(?=add\s)/i);
-      for (const x of parts) {
-        const c =
-          /\b(?:constraint\s+(\S+)\s+)?(primary\s+key|foreign\s+key|unique)\s*(\([^)]*\))\s*(references\s+\S+?\s*(?:\([^)]*\))?)?(?=\s|$|\()/i.exec(
-            x,
-          );
-        if (c) {
-          o.push(
-            `alter table ${tn(at[1])} add ${c[1] ? 'constraint ' + low(c[1]) : ''} ${c[2]} ${low(c[3])} ${c[4] ? low(c[4]) : ''}`,
-          );
-        } else {
-          const d = /^\s*add\s+(?:column\s+)?(?!constraint|check)(.+)$/is.exec(x);
-          if (d) {
-            const q = colDef(d[1]);
-            if (q) {
-              o.push(`alter table ${tn(at[1])} add column ${q}`);
-            }
-          }
-        }
-      }
-      return o;
+      return alterToPg(tn(at[1]), at[2]);
     }
     const ix = /^\s*create\s+(unique\s+|bitmap\s+)?index\s+(\S+)\s+on\s+([^\s(]+)\s*\(/i.exec(sql);
     if (ix) {
@@ -570,9 +520,11 @@ export function ddlToPg(sql) {
       );
     if (c) {
       items.push(`${c[1] ? 'constraint ' + low(c[1]) + ' ' : ''}${c[2]} ${low(c[3])} ${c[4] ? low(c[4]) : ''}`);
-    } else if (/^\s*(unique\s+|fulltext\s+|spatial\s+)?(index|key)\b\s*("[^"]*"|\w+)?\s*(using\s+\w+\s*)?\(/i.test(x)) {
-      continue;
-    } else if (/^\s*(constraint\s+\S+\s+)?check\b|^\s*(supplemental|period\s+for|like)\b/i.test(x)) {
+    } else if (KEY.test(x)) {
+      cms.push(...indexToPg(tn(m[2]), x));
+    } else if (CHECK.test(x)) {
+      items.push(checkToPg(x));
+    } else if (/^\s*(supplemental|period\s+for|like)\b/i.test(x)) {
       continue;
     } else {
       const q = colDef(x);
@@ -581,15 +533,148 @@ export function ddlToPg(sql) {
       }
       const cm = /\bcomment\s+('(?:[^']|'')*')/i.exec(x);
       if (q && cm) {
-        cms.push(`comment on column ${tn(m[1])}.${/^"[^"]*"/.exec(q)?.[0] || q.split(' ')[0]} is ${cm[1]}`);
+        cms.push(`comment on column ${tn(m[2])}.${/^"[^"]*"/.exec(q)?.[0] || q.split(' ')[0]} is ${cm[1]}`);
       }
     }
   }
   const tc = /\bcomment\s*=?\s*('(?:[^']|'')*')/i.exec(sql.slice(e));
   if (tc) {
-    cms.push(`comment on table ${tn(m[1])} is ${tc[1]}`);
+    cms.push(`comment on table ${tn(m[2])} is ${tc[1]}`);
   }
-  return [`create table ${tn(m[1])} (${items.join(', ')})`, ...cms];
+  return [`create table ${m[1] ? 'if not exists ' : ''}${tn(m[2])} (${items.join(', ')})`, ...cms];
+}
+
+const KEY =
+  /^\s*(?:add\s+)?(?:constraint\s+\S+\s+)?(unique\s+|fulltext\s+|spatial\s+)?(?:index|key)\b\s*("[^"]*"|[\w$]+)?\s*(?:using\s+\w+\s*)?(\((?:[^()]|\([^()]*\))*\))/i;
+const CHECK = /^\s*(?:add\s+)?(?:constraint\s+("[^"]*"|\S+)\s+)?check\s*(\([\s\S]*\))/i;
+/** MySQL の INDEX・KEY の指定。カラムの長さと並び順の指定は除く。 */
+function indexToPg(table, x) {
+  const [, unique, name, keys] = KEY.exec(x);
+  const cols = cut(keys.slice(1, -1)).map((c) => (/^("[^"]*"|[\w$]+)/.exec(c) ? tn(RegExp.$1) : '((1))'));
+  return [
+    `create ${/unique/i.test(unique || '') ? 'unique ' : ''}index ${tn(name || cols[0])} on ${table} (${cols.join(', ')})`,
+  ];
+}
+const checkToPg = (x) => {
+  const [, name, e] = CHECK.exec(x);
+  return `${name ? `constraint ${low(name)} ` : ''}check ${rawExpr(e.slice(0, close(noStr(e), 0) + 1))}`;
+};
+
+/** MySQL・Oracle・Db2 の ALTER TABLE。対応していない変更の場合は null。 */
+function alterToPg(table, body) {
+  const to = (x) => `alter table ${table} ${x}`;
+  const group = /^\s*(add|modify|drop)\s*(\([\s\S]*\))[^)]*$/i.exec(body);
+  const parts = group
+    ? cut(group[2].slice(1, -1)).map((x) => `${group[1]} ${/^drop$/i.test(group[1]) ? 'column ' : ''}${x}`)
+    : cut(body).flatMap((x) => x.split(/\s+(?=(?:add|modify)\s+(?!constraint\s+\S+\s+using))/i));
+  const out = [];
+  let ok = true;
+  for (const x of parts) {
+    const l = alterItem(table, x, to, !!group);
+    if (l) {
+      out.push(...l);
+    } else if (
+      /^\s*(add|modify|change|drop|rename|alter)\b(?!\s+(sub)?partitions?\b|\s+(supplemental|default|nested|lob|period)\b)/i.test(
+        x,
+      )
+    ) {
+      ok = false;
+    }
+  }
+  return ok || out.length ? out : null;
+}
+const NAMED = String.raw`("[^"]*"|[\w$#@\u0080-\uffff]+)`;
+const alt = (s) => new RegExp(String.raw`^\s*` + s.replaceAll('NAME', NAMED), 'i');
+function alterItem(table, x, to, oracle) {
+  let q = /^\s*comment\s*=?\s*('(?:[^'\\]|''|\\.)*')/i.exec(x);
+  if (q) {
+    return [`comment on table ${table} is ${q[1]}`];
+  }
+  if (KEY.test(x) && /^\s*add\b/i.test(x) && !/\b(foreign|primary)\s+key\b/i.test(x)) {
+    return indexToPg(table, x);
+  }
+  if ((q = alt(String.raw`drop\s+primary\s+key\b`).exec(x))) {
+    return [to('drop constraint "primary key"')];
+  }
+  if ((q = alt(String.raw`drop\s+(?:index|key|foreign\s+key|constraint|check)\s+(?:if\s+exists\s+)?NAME`).exec(x))) {
+    return [to(`drop constraint ${tn(q[1])}`)];
+  }
+  if (
+    (q = alt(String.raw`drop\s+(?:column\s+)?(?:if\s+exists\s+)?(?!partition\b|unused\b|supplemental\b)NAME`).exec(x))
+  ) {
+    return [to(`drop column ${tn(q[1])}`)];
+  }
+  if ((q = alt(String.raw`rename\s+(column|index|key)\s+NAME\s+to\s+NAME`).exec(x))) {
+    return [
+      /column/i.test(q[1])
+        ? to(`rename column ${tn(q[2])} to ${tn(q[3])}`)
+        : `alter index ${tn(q[2])} rename to ${tn(q[3])}`,
+    ];
+  }
+  if ((q = alt(String.raw`rename\s+(?:to\s+|as\s+)?NAME\s*$`).exec(x))) {
+    return [to(`rename to ${tn(q[1])}`)];
+  }
+  if (CHECK.test(x) && /^\s*add\s+(constraint|check)\b/i.test(x)) {
+    return [to(`add ${checkToPg(x)}`)];
+  }
+  const c =
+    /^\s*add\s+(?:constraint\s+(\S+)\s+)?(primary\s+key|foreign\s+key|unique)\s*(?:key|index)?\s*(?:[\w"]+\s*)?(\([^)]*\))\s*(references\s+[^\s(]+\s*(?:\([^)]*\))?)?/i.exec(
+      x,
+    );
+  if (c) {
+    return [to(`add ${c[1] ? 'constraint ' + low(c[1]) : ''} ${c[2]} ${low(c[3])} ${c[4] ? low(c[4]) : ''}`)];
+  }
+  q =
+    /^\s*(add|modify|change)\s+(column\s+)?(?!(?:constraint|partition|supplemental|period)\b)(?:if\s+not\s+exists\s+)?([\s\S]+)$/i.exec(
+      x,
+    );
+  if (!q) {
+    return null;
+  }
+  const out = [];
+  let d = q[3];
+  const how = q[1].toLowerCase();
+  if (how === 'change') {
+    const old = /^\s*("[^"]*"|\S+)\s+("[^"]*"|\S+)/.exec(d);
+    if (!old) {
+      return null;
+    }
+    if (tn(old[1]) !== tn(old[2])) {
+      out.push(to(`rename column ${tn(old[1])} to ${tn(old[2])}`));
+    }
+    d = d.replace(/^\s*("[^"]*"|\S+)\s+/, '');
+  }
+  const note = /\bcomment\s+('(?:[^'\\]|''|\\.)*')/i.exec(d);
+  d = d.replace(/\bcomment\s+'(?:[^'\\]|''|\\.)*'/i, '').replace(/\s+(first|after\s+\S+)\s*$/i, '');
+  if (how === 'add') {
+    const w = colDef(d);
+    if (!w) {
+      return null;
+    }
+    out.push(to(`add column if not exists ${w}`));
+  } else {
+    // Oracle の MODIFY は、書かれた項目だけを変更する。MySQL は、定義の全体を置き換える
+    const part = /^\s*("[^"]*"|\S+)\s+(not\s+null|null|default\b[\s\S]*)$/i.exec(d);
+    const w = part ? { name: tn(part[1]), ...attrs(part[2]) } : colParts(d);
+    if (!w) {
+      return null;
+    }
+    const partial = oracle || part || /\b(n?varchar2|number|clob|nclob)\b/i.test(d);
+    if (w.type) {
+      out.push(to(`alter column ${w.name} type ${w.type}`));
+    }
+    if (w.nn || !partial || /\bnull\b/i.test(noStr(d))) {
+      out.push(to(`alter column ${w.name} ${w.nn ? 'set' : 'drop'} not null`));
+    }
+    if (w.df || !partial) {
+      out.push(to(`alter column ${w.name} ${w.df ? `set default ${w.df}` : 'drop default'}`));
+    }
+  }
+  const nm = /^\s*("[^"]*"|[^\s(]+)/.exec(d)?.[1];
+  if (note && nm) {
+    out.push(`comment on column ${table}.${tn(nm)} is ${note[1]}`);
+  }
+  return out;
 }
 
 const noStr = (s) => s.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (z) => ' '.repeat(z.length));
@@ -627,7 +712,50 @@ const low = (s) =>
     const n = a !== undefined ? (/[a-z]/.test(a) && /[A-Z]/.test(a) ? a : a.toLowerCase()) : b.toLowerCase();
     return a !== undefined || /[#@$]/.test(n) ? `"${n}"` : n;
   });
+/** カラムに付けた制約と既定値。 */
+function attrs(rest) {
+  const r = rest.replace(/\bcomment\s+'(?:[^'\\]|''|\\.)*'/gi, '');
+  const o = noStr(r);
+  const d = /\bdefault\s+(?:on\s+null\s+(?:for\s+insert\s+only\s+)?)?/i.exec(o);
+  let df = null;
+  if (d) {
+    const v = r.slice(d.index + d[0].length);
+    const q = /^(N?'(?:[^']|'')*'|[-+]?[\w.$":]+)?\s*/i.exec(v)[0];
+    const end = v[q.length] === '(' ? close(noStr(v), q.length) + 1 : q.length;
+    df = rawExpr(v.slice(0, end));
+  }
+  const ck = /\bcheck\s*\(/i.exec(o);
+  const rf = /\breferences\s+([^\s(]+)\s*(\([^)]*\))?/i.exec(r);
+  return {
+    pk: /\bprimary\s+key\b/i.test(o),
+    nn: /\bnot\s+null\b/i.test(o),
+    uq: /\bunique\b/i.test(o),
+    df,
+    ck: ck && rawExpr(r.slice(ck.index + ck[0].length - 1, close(o, ck.index + ck[0].length - 1) + 1)),
+    ref: rf ? `references ${low(rf[1])} ${rf[2] ? low(rf[2]) : ''}` : '',
+    id: /\bgenerated\s+(always|by\s+default)\s+(on\s+null\s+)?as\s+identity\b/i.test(o),
+  };
+}
 function colDef(x) {
+  const c = colParts(x);
+  return (
+    c &&
+    [
+      c.name,
+      c.type,
+      c.pk && 'primary key',
+      c.nn && 'not null',
+      c.uq && 'unique',
+      c.df && `default ${c.df}`,
+      c.ck && `check ${c.ck}`,
+      c.ref,
+      c.id && 'generated always as identity',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+}
+function colParts(x) {
   const m =
     /^\s*("[^"]+"|[\w$#@\u0080-\uffff]+)\s+([\w]+(?:\s+(?:varying|precision|raw|large\s+object))?)\s*(\([^)]*\))?([\s\S]*)$/i.exec(
       x,
@@ -652,9 +780,7 @@ function colDef(x) {
   if (ty === 'double_precision') {
     ty = 'double precision';
   }
-  const r = m[4];
-  const rf = /\breferences\s+([^\s(]+)\s*(\([^)]*\))?/i.exec(r);
-  return `${low(m[1]).startsWith('"') ? low(m[1]) : `"${low(m[1])}"`} ${ty}${md}${/\bprimary\s+key\b/i.test(r) ? ' primary key' : ''}${/\bnot\s+null\b/i.test(r) ? ' not null' : ''}${rf ? ` references ${low(rf[1])} ${rf[2] ? low(rf[2]) : ''}` : ''}${/\bgenerated\s+(always|by\s+default)\s+(on\s+null\s+)?as\s+identity\b/i.test(r) ? ' generated always as identity' : ''}`;
+  return { name: low(m[1]).startsWith('"') ? low(m[1]) : `"${low(m[1])}"`, type: `${ty}${md}`, ...attrs(m[4]) };
 }
 
 /** Oracle・Db2 のトリガーとプロシージャ。 */
@@ -703,6 +829,7 @@ export function plBlock(sql) {
       kind,
       name,
       table: low(h[3]).replace(/"/g, '').split('.').pop(),
+      schema: low(h[3]).replace(/"/g, '').split('.').at(-2) || '',
       io: /instead/i.test(h[1]) ? 1 : 0,
       ev: ['INSERT', 'UPDATE', 'DELETE'].filter((x) => new RegExp('\\b' + x + '\\b', 'i').test(h[2])).join('・'),
       nv,

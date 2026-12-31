@@ -462,7 +462,7 @@ export const srcChip = (x) => {
   const t =
     x.k === 'db'
       ? c
-        ? both(c) + '　' + x.col.split('.')[0]
+        ? both(c) + '　' + x.col.slice(0, x.col.lastIndexOf('.'))
         : (x.t || '')
             .split('・')
             .map((z) => (G.N.has('t:' + z) ? both(G.N.get('t:' + z)) : z))

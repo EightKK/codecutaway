@@ -40,6 +40,10 @@ export function show(r) {
   document.title = `${r.name} - CodeCutaway`;
   S.root = S.sel = S.cur = S.mapCur = S.pin = S.sq = null;
   S.last = {};
+  // 型の定義だけのソースなどで、依存関係だけがある場合
+  if (!r.nodes.length) {
+    S.tab = 'dep';
+  }
   const id = hashId();
   if (G.N.has(id)) {
     S.root = S.sel = S.cur = S.mapCur = id;

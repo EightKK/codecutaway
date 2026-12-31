@@ -19,8 +19,9 @@ export async function embed(r) {
       .pipeThrough(new CompressionStream('gzip')),
   );
   const packed = await z.blob();
-  const u = await new Promise((ok) => {
+  const u = await new Promise((ok, ng) => {
     const f = new FileReader();
+    f.onerror = f.onabort = () => ng(f.error || new Error('データを読み取れません。'));
     f.onload = () => ok(f.result.split(',')[1]);
     f.readAsDataURL(packed);
   });
@@ -31,6 +32,7 @@ export async function embed(r) {
 
 export function saveDialog() {
   const c = h('input', { type: 'checkbox', checked: true });
+  const err = h('p', { cls: 'err', role: 'alert', style: 'margin:8px 0 0' });
   const d = h(
     'dialog',
     null,
@@ -46,6 +48,7 @@ export function saveDialog() {
       { cls: 'sub' },
       '選択を解除すると、ソースコードのほかに、SQL とコメントも除きます。メソッドの宣言、条件、値、テーブルの論理名などの解析結果は含まれます。',
     ),
+    err,
     h(
       'div',
       { cls: 'act' },
@@ -55,10 +58,17 @@ export function saveDialog() {
         {
           cls: 'btn pri',
           onclick: async (e) => {
-            e.target.disabled = true;
-            const r = c.checked ? G.r : withoutSource(G.r);
-            save(new Blob([await embed(r)], { type: 'text/html' }), `${G.r.name}_CodeCutaway.html`);
-            d.close();
+            const b = e.target;
+            b.disabled = true;
+            err.textContent = '';
+            try {
+              const r = c.checked ? G.r : withoutSource(G.r);
+              save(new Blob([await embed(r)], { type: 'text/html' }), `${G.r.name}_CodeCutaway.html`);
+              d.close();
+            } catch (x) {
+              err.textContent = `解析結果を保存できません。「ソースコードを含める」の選択を解除すると、ファイルのサイズを小さくできます。（${x?.message || x}）`;
+              b.disabled = false;
+            }
           },
         },
         '保存',

@@ -79,7 +79,7 @@ export function defineSql(cx) {
           e = null;
         }
       } else {
-        const t = /\b(?:into|update|from)\s+"?([\w.]+)"?/i.exec(s0)?.[1].split('.').pop();
+        const t = /\b(?:into|update|from)\s+"?([\w.]+)"?/i.exec(s0)?.[1];
         if (t && P.tableNm(t)) {
           e = X('insertInto', null, [TB(P.tableNm(t))]);
         }

@@ -462,6 +462,16 @@ function findCauses(cx) {
       { pre: { from: p.from, to: p.to, ex: p.ex } },
     );
   }
+  const hs = [...(x.hosts?.values() || [])].sort((a, b) => b.n - a.n);
+  if (hs.length) {
+    A(
+      1,
+      '外部のサービスとして扱ったリクエストに、サーバー側の API と一致するパスがあります',
+      '「https://」などで始まる URL は、外部のサービスの API として扱います。次のホストへのリクエストは、パスがサーバー側の API と一致します。',
+      '自社のサーバーの場合は、「設定に追加」を選択し、再解析してください。外部のサービスの場合、対処は不要です。',
+      { hosts: hs },
+    );
+  }
   const mm = I('noapi').filter((i) => isF(i.f) && i.mm);
   if (mm.length) {
     A(

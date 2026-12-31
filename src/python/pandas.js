@@ -721,8 +721,10 @@ function callFrameMethod(cx, name, a0, A, l, t, b, n) {
       (P.sqlUn ||= []).push({ u: P.fr().u, l, k: 'table' });
       return mk(UNK);
     }
-    for (const x of ts) {
-      const tb = P.tableNm(x) || x;
+    const sch = S1(A.kw.get('schema'));
+    for (const x0 of ts) {
+      const x = sch && !x0.includes('.') ? `${sch}.${x0}` : x0;
+      const tb = P.tableNm(x) || x0;
       if (!P.tableNm(x)) {
         const z = (P.newT ||= new Map()).get(tb) || { n: tb, cols: [], f: P.fr().m.path, l };
         P.newT.set(tb, z);
@@ -879,10 +881,10 @@ function callPandasLibrary(cx, ln, a0, A, l, n) {
   if (/^read_(sql|sql_query|database|database_uri|sql_table)$/.test(ln) && (a0 || A.kw.size)) {
     const q = a0 || A.kw.get('sql') || A.kw.get('query') || A.kw.get('table_name');
     const s = q && P.strs(q);
-    const tn =
-      ln === 'read_sql_table' || (s?.length === 1 && /^[\w.]+$/.test(s[0]) && P.tableNm(s[0].split('.').pop()));
+    const tn = ln === 'read_sql_table' || (s?.length === 1 && /^[\w.]+$/.test(s[0]) && P.tableNm(s[0]));
     if (tn && s?.[0]) {
-      const t = P.tableNm(s[0].split('.').pop()) || s[0];
+      const sch = ln === 'read_sql_table' && S1(A.kw.get('schema'));
+      const t = P.tableNm(sch ? `${sch}.${s[0]}` : s[0]) || s[0];
       P.op(t, 'R', l, { ra: 1 });
       return mk(P.rowE(t), [df(P.colsOf(t) || null)]);
     }

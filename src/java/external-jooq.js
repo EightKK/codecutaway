@@ -129,7 +129,7 @@ function jooqStart(jx) {
 
 /** 名前で指定したテーブルとカラムを扱う。 */
 function jooqNames(jx) {
-  const { r, info, d, a, conS, cx, sinks, tabName, strJ, mx } = jx;
+  const { r, info, d, a, conS, cx, sinks, tabOf, strJ, mx } = jx;
 
   const lastPart = (x) => (x && x.K ? [...x.K].filter((z) => z.startsWith('S:')).map((z) => z.slice(2)) : []);
   if (r.n === 'name') {
@@ -150,8 +150,8 @@ function jooqNames(jx) {
       }
     }
     if (/^L(java\/lang\/String|org\/jooq\/Name);$/.test(d.a[0])) {
-      const n = conS(a[0]);
-      const T = n && tabName.get(n.toLowerCase().split('.').pop());
+      const n = a[0].nm?.length > 1 ? a[0].nm.join('.') : conS(a[0]);
+      const T = n && tabOf(n);
       if (T) {
         const x = { t: d.r, K: new Set(['T:' + T]), named: 1, tb: [{ t: T, a: T }], eo: { k: 'T', t: T } };
         info.tbs = join(info.tbs, x.tb);

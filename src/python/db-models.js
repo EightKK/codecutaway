@@ -5,7 +5,7 @@ import { hook, snake } from './db-common.js';
 
 /** モデルの種類と、テーブル名を求める。 */
 export function defineModelNames(cx) {
-  const { P, T, Tx, strOf } = cx;
+  const { P, T, Tx, strOf, kwV, posN, fnT } = cx;
 
   // ---------- モデル ----------
   const isDj = (c) =>
@@ -197,13 +197,59 @@ export function defineModelNames(cx) {
     }
     return null;
   };
+  /** __table_args__ または Table() で指定したスキーマ。 */
+  const schemaOf = (c) => {
+    for (const k of P.mro(c)) {
+      const a = k.at.get('__table_args__');
+      if (a?.v) {
+        return /['"]schema['"]\s*:\s*['"]([^'"]+)['"]/.exec(Tx(k.m, a.v))?.[1] || '';
+      }
+    }
+    return '';
+  };
+  let keys = null;
+  /** テーブルの名前。同じ名前のテーブルが複数のスキーマにある場合は、「スキーマ.名前」にする。 */
+  P.tableKey = (name, schema = '') => {
+    const T = P.tables();
+    if (!name || !T.define) {
+      return name;
+    }
+    if (!keys) {
+      keys = new Map();
+      if (P.mods.some((m) => /\bschema\s*=|['"]schema['"]\s*:/.test(m.text))) {
+        const l = [];
+        for (const c of P.classes) {
+          const a = c.at.get('__tablename__');
+          const n = a?.v && strOf(c.m, a.v);
+          if (n) {
+            l.push({ name: n, schema: schemaOf(c) });
+          }
+        }
+        for (const m of P.mods) {
+          for (const b of m.top.values()) {
+            const n = b.k === 'var' && b.v?.t === 'call' && last(fnT(m, b.v)) === 'Table' && strOf(m, posN(b.v)[0]);
+            if (n) {
+              l.push({ name: n, schema: (kwV(m, b.v, 'schema') && strOf(m, kwV(m, b.v, 'schema'))) || '' });
+            }
+          }
+        }
+        T.define(l).forEach((key, i) => keys.set(`${l[i].schema}.${l[i].name}`, key));
+      }
+    }
+    return keys.get(`${schema}.${name}`) || (schema ? T.define([{ name, schema }])[0] : name);
+  };
+  /** 外部キー「スキーマ.テーブル.カラム」の、参照先のテーブル。 */
+  P.fkTable = (fk) => {
+    const [t, s] = fk.split('.').reverse().slice(1);
+    return P.tableKey(t, s);
+  };
   const S1x = (v) => (v.e.k === 'c' && typeof v.e.v === 'string' ? v.e.v : null);
-  Object.assign(cx, { isDj, isTo, PT, cmt, appOf, target, authUser, tabName });
+  Object.assign(cx, { isDj, isTo, PT, cmt, appOf, target, authUser, tabName, schemaOf });
 }
 
 /** モデルのカラムと関連を読み取る。 */
 export function defineModelScan(cx) {
-  const { P, Tx, strOf, isDj, isTo, appOf, tabName } = cx;
+  const { P, Tx, strOf, isDj, isTo, appOf, tabName, schemaOf } = cx;
 
   const scanModel = (c) => {
     if (c.model !== undefined) {
@@ -341,7 +387,7 @@ export function defineModelScan(cx) {
     if (!M.abs) {
       M.t =
         kind === 'sa'
-          ? tabName(c) ||
+          ? P.tableKey(tabName(c), schemaOf(c)) ||
             (par
               ? par.model.t
               : P.extBase(c, /SQLAlchemy\.Model$/) || m0.some((k) => k.bx.some((p) => /SQLAlchemy|flask/.test(p)))
@@ -350,8 +396,7 @@ export function defineModelScan(cx) {
                   ? c.n.toLowerCase()
                   : null)
           : kind === 'dj'
-            ? mv('db_table')?.replace(/^"|"$/g, '').split('"."').pop() ||
-              `${mv('app_label') || appOf(c.m)}_${c.n.toLowerCase()}`
+            ? djTable(mv('db_table')) || `${mv('app_label') || appOf(c.m)}_${c.n.toLowerCase()}`
             : mv('table') || c.n.toLowerCase();
     }
     if (!M.abs && !M.t) {
@@ -360,6 +405,11 @@ export function defineModelScan(cx) {
     }
     P.models.set(c, M);
     return M;
+  };
+  /** Django の db_table。「スキーマ"."テーブル」の形の指定にも対応する。 */
+  const djTable = (s) => {
+    const [t, schema] = s ? s.replace(/^"|"$/g, '').split('"."').reverse() : [];
+    return t && P.tableKey(t, schema);
   };
   const tabNameOwn = (c) => c.at.has('__tablename__') || c.fn.has('__tablename__');
   cx.scanModel = scanModel;
@@ -663,8 +713,8 @@ export function prepareModels(cx) {
             R.rel.set(r.bp, { m: c, many: r.many === null ? null : !r.many, bk: 1 });
           }
           if (r.many === null) {
-            const fk = [...M.cols.values()].find((x) => x.fk && x.fk.split('.').slice(-2)[0] === R.t);
-            r.many = !fk || [...R.cols.values()].some((x) => x.fk?.split('.').slice(-2)[0] === M.t && M !== R);
+            const fk = [...M.cols.values()].find((x) => x.fk && P.fkTable(x.fk) === R.t);
+            r.many = !fk || [...R.cols.values()].some((x) => x.fk && P.fkTable(x.fk) === M.t && M !== R);
           }
           continue;
         }
@@ -721,7 +771,7 @@ export function prepareModels(cx) {
           /sqlalchemy|\.Table$/.test(P.refOf(m, F(b.v, 'function'))?.p || '')
         ) {
           const ps = posN(b.v);
-          const t = strOf(m, ps[0]);
+          const t = P.tableKey(strOf(m, ps[0]), (kwV(m, b.v, 'schema') && strOf(m, kwV(m, b.v, 'schema'))) || '');
           if (!t) {
             continue;
           }
@@ -778,11 +828,11 @@ export function defineTableDefs(cx) {
         return null;
       }
       const p = x.fk.split('.');
-      let t = p.slice(-2)[0];
-      let r = p.slice(-1)[0];
       if (p.length < 2) {
         return null;
       }
+      let t = P.fkTable(x.fk);
+      let r = p.slice(-1)[0];
       const c = P.classes.find((k) => k.n === t && k.model);
       if (c && !all.has(t)) {
         r = c.model.cols.get(r)?.c || r;
@@ -918,12 +968,12 @@ export function defineMigrations(cx) {
           const fn = fnT(m, n);
           const k = last(fn);
           const a = (F(n, 'arguments')?.c || []).filter((x) => x.t !== 'keyword_argument');
-          const t = strOf(m, a[0]);
+          const t = P.tableKey(strOf(m, a[0]), (kwV(m, n, 'schema') && strOf(m, kwV(m, n, 'schema'))) || '');
           if (k === 'create_table' && t) {
             const cs = cols(a.slice(1));
             const fks = cs
               .filter((c) => c.fk)
-              .map((c) => ({ cols: [c.n], t: c.fk.split('.').slice(-2)[0], r: [c.fk.split('.').pop()] }));
+              .map((c) => ({ cols: [c.n], t: P.fkTable(c.fk), r: [c.fk.split('.').pop()] }));
             for (const x of a.slice(1)) {
               if (/ForeignKeyConstraint$/.test(fnT(m, x))) {
                 const q = posN(x);
@@ -931,7 +981,7 @@ export function defineMigrations(cx) {
                 const c = g(q[0]);
                 const rr = g(q[1]);
                 if (rr[0]) {
-                  fks.push({ cols: c, t: rr[0].split('.').slice(-2)[0], r: rr.map((y) => y.split('.').pop()) });
+                  fks.push({ cols: c, t: P.fkTable(rr[0]), r: rr.map((y) => y.split('.').pop()) });
                 }
               } else if (/PrimaryKeyConstraint$/.test(fnT(m, x))) {
                 for (const y of posN(x)) {

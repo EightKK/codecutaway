@@ -1,4 +1,5 @@
 // Java のクラスファイルの解析。命令を順に解釈し、呼び出し・テーブルの操作・設定する値を求める。
+import { splitName } from '../sql/names.js';
 import { parseDesc, sigTypes } from './classfile.js';
 import { defineSimulate, runSimulation, solveFlow } from './simulate.js';
 import { oplen } from './step.js';
@@ -140,6 +141,30 @@ function indexTables(cx) {
   // jOOQ のテーブルとレコードのクラス
   const tableOf = new Map();
   const jooqTables = [];
+  /** getSchema() が返すスキーマの名前。 */
+  const schemaOf = (c) => {
+    const m = c.methods.find((x) => x.n === 'getSchema' && x.code);
+    let cls = null;
+    if (m) {
+      each(c, m, (op, at) => {
+        if (op === 178) {
+          cls = c.cp.ref(c.view.getUint16(at)).d.slice(1, -1);
+        }
+      });
+    }
+    const s = C_.get(cls);
+    const init = s?.methods.find((x) => x.n === '<init>' && x.code);
+    let name = '';
+    if (init) {
+      each(s, init, (op, at) => {
+        if (!name && (op === 18 || op === 19)) {
+          const q = s.cp.c[op === 18 ? s.view.getUint8(at) : s.view.getUint16(at)];
+          name = q?.t === 8 ? s.cp.c[q.a] : '';
+        }
+      });
+    }
+    return name;
+  };
   const isTbl = (c) => isSub(c.sup, 'org/jooq/impl/TableImpl');
   for (const c of classes) {
     if (!isTbl(c) || (C_.has(c.sup) && isTbl(C_.get(c.sup)))) {
@@ -154,9 +179,14 @@ function indexTables(cx) {
         .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
         .toLowerCase();
     }
-    tableOf.set(c.name, t.name);
+    t.schema = schemaOf(c);
     jooqTables.push(t);
   }
+  const keys = opt.names?.defineAll(jooqTables);
+  jooqTables.forEach((t, i) => {
+    t.name = keys?.[i] ?? t.name;
+    tableOf.set(t.cls, t.name);
+  });
   for (const c of classes) {
     if (!tableOf.has(c.name) && isTbl(c)) {
       let n = c.sup;
@@ -304,6 +334,11 @@ function defineColumnNames(cx) {
   // 文字列で指定したテーブル名・カラム名（table(name("t_order"))・field(name("status"))）
   const tabCols = new Map(jooqTables.map((t) => [t.name.toLowerCase(), new Set(t.cols.map((c) => c.n.toLowerCase()))]));
   const tabName = new Map(jooqTables.map((t) => [t.name.toLowerCase(), t.name]));
+  /** 文字列で指定したテーブル。 */
+  const tabOf = (s) => {
+    const r = splitName(s);
+    return tabName.get((cx.opt.names?.find(r.name, r.schema) || r.name).toLowerCase());
+  };
   const hasCol = (t, c) => !!t && !!tabCols.get(t.toLowerCase())?.has(c);
   const strJ = classes.some((c) =>
     c.cp?.c?.some(
@@ -374,7 +409,7 @@ function defineColumnNames(cx) {
         l.push(v);
       }
     });
-    if (!l.length || !l.some((v) => tabCols.has(v.toLowerCase().split('.').pop()))) {
+    if (!l.length || !l.some(tabOf)) {
       return t;
     }
     const at = t.id.indexOf('(');
@@ -391,7 +426,22 @@ function defineColumnNames(cx) {
     cx.specQ.push(m);
     return m;
   };
-  Object.assign(cx, { propsOf, tabCols, tabName, hasCol, strJ, putT, bindF, tbOf, conS, PAIRS, statV, sinks, strSpec });
+  Object.assign(cx, {
+    propsOf,
+    tabCols,
+    tabName,
+    tabOf,
+    hasCol,
+    strJ,
+    putT,
+    bindF,
+    tbOf,
+    conS,
+    PAIRS,
+    statV,
+    sinks,
+    strSpec,
+  });
 }
 
 /** 列の名前と、継承関係を登録する。 */

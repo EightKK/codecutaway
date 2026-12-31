@@ -120,7 +120,7 @@ function callDbLibrary(cx, p, a0, fr, A, n, ln, l) {
       return mk({ k: 'ses', n: '', lb: 'DB接続' }, [T.cur]);
     }
     if (/^Table$/.test(ln) && a0) {
-      const t = S1(a0);
+      const t = P.tableKey(S1(a0), S1(A.kw.get('schema')) || '');
       if (t) {
         return mk(TB(t), [T.tbl(t)]);
       }

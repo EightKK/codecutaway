@@ -53,11 +53,20 @@ export function parseClass(bytes) {
     },
     nt: (i) => ({ n: c[c[i].a], d: c[c[i].b] }),
   };
+  // 型を表す文字列（記述子と総称型）。文字列の定数は含めない
+  const types = new Set();
+  const type = (x) => {
+    types.add(x);
+    return x;
+  };
   const elem = () => {
     const t = String.fromCharCode(u1());
     if (t === 'e') {
-      u2();
+      type(c[u2()]);
       return c[u2()];
+    }
+    if (t === 'c') {
+      return type(c[u2()]);
     }
     if (t === '@') {
       return anno();
@@ -74,7 +83,7 @@ export function parseClass(bytes) {
     return x && typeof x === 'object' ? x.v : x;
   };
   const anno = () => {
-    const t = c[u2()].slice(1, -1);
+    const t = type(c[u2()]).slice(1, -1);
     const k = u2();
     const a = {};
     for (let i = 0; i < k; i++) {
@@ -90,7 +99,24 @@ export function parseClass(bytes) {
   for (let k = u2(); k--;) {
     itf.push(cls(u2()));
   }
-  const out = { name, sup, itf, acc, cp, anns: [], boots: [], src: null, fields: [], methods: [] };
+  const out = { name, sup, itf, acc, cp, anns: [], types, boots: [], src: null, fields: [], methods: [] };
+  /** 型に付けたアノテーションの、対象の位置を読み飛ばす。 */
+  const skipTarget = () => {
+    const skip = (n) => {
+      p += n;
+    };
+    const t = u1();
+    if (t === 0x40 || t === 0x41) {
+      skip(u2() * 6);
+    } else if (t < 0x02 || t === 0x16) {
+      skip(1);
+    } else if (t >= 0x47) {
+      skip(3);
+    } else if (t < 0x13 || t > 0x15) {
+      skip(2);
+    }
+    skip(u1() * 2);
+  };
   const attrs = (m) => {
     for (let k = u2(); k--;) {
       const a = c[u2()];
@@ -108,6 +134,25 @@ export function parseClass(bytes) {
             l.push(anno());
           }
           m.pa.push(l);
+        }
+      } else if (a === 'RuntimeInvisibleParameterAnnotations') {
+        for (let q = u1(); q--;) {
+          for (let z = u2(); z--;) {
+            anno();
+          }
+        }
+      } else if (/^Runtime(In)?visibleTypeAnnotations$/i.test(a)) {
+        for (let q = u2(); q--;) {
+          skipTarget();
+          anno();
+        }
+      } else if (a === 'AnnotationDefault') {
+        elem();
+      } else if (a === 'Record') {
+        for (let q = u2(); q--;) {
+          u2();
+          type(c[u2()]);
+          attrs({ anns: [], lines: [] });
         }
       } else if (a === 'SourceFile') {
         out.src = c[u2()];
@@ -138,11 +183,17 @@ export function parseClass(bytes) {
           const s = u2();
           u2();
           const nm = c[u2()];
-          u2();
+          type(c[u2()]);
           m.lv.push([s, nm, u2()]);
         }
+      } else if (a === 'LocalVariableTypeTable') {
+        for (let q = u2(); q--;) {
+          p += 6;
+          type(c[u2()]);
+          p += 2;
+        }
       } else if (a === 'Signature') {
-        m.sig = c[u2()];
+        m.sig = type(c[u2()]);
       } else if (a === 'Code') {
         u2();
         m.maxl = u2();
@@ -167,17 +218,25 @@ export function parseClass(bytes) {
     }
   };
   for (let k = u2(); k--;) {
-    const f = { acc: u2(), n: c[u2()], d: c[u2()], anns: [], lines: [] };
+    const f = { acc: u2(), n: c[u2()], d: type(c[u2()]), anns: [], lines: [] };
     attrs(f);
     out.fields.push(f);
   }
   for (let k = u2(); k--;) {
-    const m = { acc: u2(), n: c[u2()], d: c[u2()], anns: [], lines: [], o: name };
+    const m = { acc: u2(), n: c[u2()], d: type(c[u2()]), anns: [], lines: [], o: name };
     attrs(m);
     m.id = name + '.' + m.n + m.d;
     out.methods.push(m);
   }
   attrs(out);
+  // 呼び出すメソッドと、使用するフィールドの型
+  for (const x of c) {
+    if (x?.t === 12) {
+      type(c[x.b]);
+    } else if (x?.t === 16) {
+      type(c[x.a]);
+    }
+  }
   out.view = v;
   return out;
 }

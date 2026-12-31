@@ -678,6 +678,7 @@ function relTable(rx) {
                       null,
                       [c.pk ? '主キー' : null, c.nn && !c.pk ? 'NOT NULL' : null].filter(Boolean).join('、'),
                       fk ? [c.pk || c.nn ? '、' : '', '→ ', link('t:' + fk.t, fk.t)] : null,
+                      c.df ? h('div', { cls: 'm' }, `既定値 ${c.df}`) : null,
                     ),
               );
             }),
@@ -685,6 +686,22 @@ function relTable(rx) {
         ),
       ),
     );
+    if (n.ck?.length) {
+      add(
+        b,
+        sect(
+          'CHECK 制約',
+          n.ck.length,
+          h(
+            'ul',
+            { cls: 'rel' },
+            n.ck.map((x) =>
+              h('li', null, h('span', { style: 'overflow-wrap:anywhere' }, x.x), h('small', null, x.n || '')),
+            ),
+          ),
+        ),
+      );
+    }
     if (n.idx.length) {
       add(
         b,

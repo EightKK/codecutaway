@@ -2,8 +2,12 @@
 import { parseDesc } from '../java/classfile.js';
 import { pointcutMatch, serverEntries } from '../java/server.js';
 import { matchApi } from '../java/spring.js';
+import { hostOf, isExternal } from '../common/host.js';
+import { condText } from './conditions.js';
 import { ENTRY, MAPS, annName, simple } from './common.js';
 import { pyLinks } from '../python/link.js';
+
+const CONDS = ['params', 'headers', 'consumes', 'produces'];
 
 /** API と起点を登録する準備をする。 */
 export function prepareEntries(cx) {
@@ -60,7 +64,11 @@ export function prepareEntries(cx) {
       const n = annName(a);
       if (n in MAPS) {
         const ps = arr(a.a.value ?? a.a.path);
-        return { ms: MAPS[n] ? [MAPS[n]] : arr(a.a.method), ps: ps.length ? ps : [''] };
+        return {
+          ms: MAPS[n] ? [MAPS[n]] : arr(a.a.method),
+          ps: ps.length ? ps : [''],
+          cond: Object.fromEntries(CONDS.map((k) => [k, arr(a.a[k])])),
+        };
       }
     }
     return null;
@@ -79,8 +87,9 @@ export function prepareEntries(cx) {
 
 /** Controller・AOP・定期処理を集める。 */
 export function collectControllers(cx) {
-  const { edges, node, classes, mNode, eps, advices, listeners, arr, metaCtl, mapOf, supers } = cx;
+  const { classes, mNode, advices, listeners, arr, metaCtl, mapOf, supers } = cx;
 
+  const maps = [];
   for (const c of classes) {
     const up = supers(c);
     const ctl = c.anns.some((a) => /\/(RestController|Controller)$/.test(a.t) || metaCtl.has(a.t));
@@ -105,21 +114,7 @@ export function collectControllers(cx) {
             for (const b of mm.ps) {
               for (const h of mm.ms.length ? mm.ms : cm.ms.length ? cm.ms : ['ANY']) {
                 const p = ('/' + a + '/' + b).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
-                const id = `a:${h} ${p}`;
-                const an = node({
-                  id,
-                  k: 'api',
-                  n: `${h} ${p}`,
-                  m: h,
-                  p,
-                  f: n.f,
-                  l: n.l,
-                  e: n.e,
-                  d: n.d.split('\n')[0],
-                  a: n.a,
-                });
-                eps.push({ mid: m.id, meth: m, m: h, p, segs: p.split('/').slice(1), an });
-                edges.push({ s: id, t: n.id, k: 'call', l: n.l });
+                maps.push({ m, n, h, p, cond: condOf(cm.cond, mm.cond) });
               }
             }
           }
@@ -156,6 +151,46 @@ export function collectControllers(cx) {
         }
       }
     }
+  }
+  addMappings(cx, maps);
+}
+
+/** メソッドの条件。クラスの params と headers は追加し、consumes と produces はメソッドの指定を優先する。 */
+const condOf = (c, m) => ({
+  params: [...(c?.params || []), ...m.params],
+  headers: [...(c?.headers || []), ...m.headers],
+  consumes: m.consumes.length ? m.consumes : c?.consumes || [],
+  produces: m.produces.length ? m.produces : c?.produces || [],
+});
+
+/** Controller の API を登録する。URL と HTTP メソッドが同じ処理が複数ある場合は、条件ごとに分ける。 */
+function addMappings(cx, maps) {
+  const { edges, node, eps } = cx;
+
+  const same = new Map();
+  for (const x of maps) {
+    const k = `${x.h} ${x.p}`;
+    (same.get(k) || same.set(k, []).get(k)).push(x);
+  }
+  for (const { m, n, h, p, cond } of maps) {
+    const l = same.get(`${h} ${p}`);
+    const split = new Set(l.map((x) => condText(x.cond))).size > 1;
+    const name = `${h} ${p}${split ? condText(cond) : ''}`;
+    const id = `a:${name}`;
+    const an = node({
+      id,
+      k: 'api',
+      n: name,
+      m: h,
+      p,
+      f: n.f,
+      l: n.l,
+      e: n.e,
+      d: n.d.split('\n')[0],
+      a: n.a,
+    });
+    eps.push({ mid: m.id, meth: m, m: h, p, segs: p.split('/').slice(1), an, ...(split ? { cond } : {}) });
+    edges.push({ s: id, t: n.id, k: 'call', l: n.l });
   }
 }
 
@@ -330,7 +365,10 @@ export function addSpringEntries(cx) {
         issue('url', `リクエスト先の URL を特定できません: ${n.n}`, { id: n.id, f: n.f, l: c.l || n.l });
         continue;
       }
-      const r = matchApi(eps, c.m, c.u).filter((e) => e.mid !== c.id);
+      // 「http://order-service/」のように「.」を含まないホストは、読み込んだほかのサービスの場合がある
+      const ext =
+        isExternal(c.u, cx.cfg.hosts) && /\./.test(hostOf(c.u)) && !/\.(local|internal|svc)(:|$)/.test(hostOf(c.u));
+      const r = ext ? [] : matchApi(eps, c.m, c.u).filter((e) => e.mid !== c.id);
       let ts = r.map((e) => e.an.id);
       if (!ts.length) {
         const u = c.u.replace(/^\{x\}(?=\/)/, '');

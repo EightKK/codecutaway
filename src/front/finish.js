@@ -179,7 +179,24 @@ export function linkNavigation(cx) {
 
 /** 結果をまとめる。 */
 export function finishFront(cx) {
-  const { files, prisma, errors, ck, nodes, edges, http, navs, vpath, pos, files2, hostOf, symAt, strs, ev } = cx;
+  const {
+    files,
+    prisma,
+    defineTables,
+    errors,
+    ck,
+    nodes,
+    edges,
+    http,
+    navs,
+    vpath,
+    pos,
+    files2,
+    hostOf,
+    symAt,
+    strs,
+    ev,
+  } = cx;
 
   let db = { tables: [], db: [] };
   if (prisma.length || files.some((f) => /drizzle-orm|supabase|hub:db/i.test(f.text) && !f.path.endsWith('.d.ts'))) {
@@ -187,6 +204,7 @@ export function finishFront(cx) {
       db = analyzeTsDb({
         files: files2,
         prisma,
+        defineTables,
         casing: files.some(
           (f) => /drizzle/.test(f.path + f.text.slice(0, 2000)) && /casing:\s*['"]snake_case/.test(f.text),
         ),
@@ -360,7 +378,8 @@ function importsOf(cx) {
         const l = c?.namedBindings?.elements;
         add(n.moduleSpecifier, c?.isTypeOnly || (l?.length && !c.name && l.every((x) => x.isTypeOnly)) ? 't' : 'm');
       } else if (ts.isExportDeclaration(n)) {
-        add(n.moduleSpecifier, n.isTypeOnly ? 't' : 'm');
+        const l = n.exportClause?.elements;
+        add(n.moduleSpecifier, n.isTypeOnly || (l?.length && l.every((x) => x.isTypeOnly)) ? 't' : 'm');
       } else if (
         ts.isCallExpression(n) &&
         (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText() === 'require')
