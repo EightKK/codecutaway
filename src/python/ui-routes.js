@@ -1,12 +1,12 @@
 // FastAPI・Flask などのルーティングと、リクエストの解析。
 import { F, FF } from './ast.js';
-import { SQ, UNK, el, last, req } from './common.js';
+import { Cn, SQ, UNK, el, last, req } from './common.js';
 import { hook } from './db-common.js';
 import { HTTP } from './ui.js';
 
 /** FastAPI・Flask などのルーティングを扱う。 */
 export function defineRouting(cx) {
-  const { P, T, mk, S1, live, pathOf } = cx;
+  const { P, T, mk, S1, Tx, strOf, kwN, posN, fnT, live, pathOf } = cx;
 
   // ---------- ルーティング（FastAPI・Flask など） ----------
   const RT =
@@ -26,19 +26,113 @@ export function defineRouting(cx) {
     return r;
   };
   const depV = (v) => v.dep || null;
+  const isRoute = (p) => RT.test(p) && !/^(django|rest_framework)\./.test(p);
+  /** 継承したクラスの __init__ から、super().__init__(…) に渡す引数を求める。 */
+  const superArgs = (c, A) => {
+    const o = { p: S1(A.kw.get('prefix') || A.kw.get('url_prefix')), deps: [] };
+    const f = P.findM(c, '__init__');
+    if (!f) {
+      return o;
+    }
+    let s = null;
+    const w = (n) => {
+      if (n.t === 'call' && /(^super\([^)]*\)|\w)\.__init__$/.test(Tx(f.m, F(n, 'function')))) {
+        s ||= n;
+      }
+      n.c.forEach(w);
+    };
+    w(F(f.node, 'body'));
+    const x = s && (kwN(f.m, s, 'prefix') || kwN(f.m, s, 'url_prefix'));
+    if (x) {
+      const i = f.ps.findIndex((q) => q.n === Tx(f.m, x));
+      const v = i < 0 ? null : A.kw.get(f.ps[i].n) || A.a[i];
+      o.p = v ? S1(v) : strOf(f.m, i < 0 ? x : f.ps[i].df);
+    }
+    for (const d of (s && kwN(f.m, s, 'dependencies')?.c) || []) {
+      const r = d.t === 'call' && /(^|\.)(Depends|Security)$/.test(fnT(f.m, d)) && P.deref(P.refOf(f.m, posN(d)[0]));
+      if (r?.k === 'fn') {
+        o.deps.push(T.fn(r.f));
+      }
+    }
+    return o;
+  };
+  /** ルーターのクラスに追加したメソッドの中の、self.add_resource(…) などによる登録。 */
+  const ownReg = (R, f, A, n) => {
+    const w = (x) => {
+      const fn = x.t === 'call' && F(x, 'function');
+      if (
+        fn?.t === 'attribute' &&
+        Tx(f.m, F(fn, 'object')) === f.self &&
+        /^(add_resource|add_url_rule|add_api_route)$/.test(Tx(f.m, F(fn, 'attribute')))
+      ) {
+        const k = Tx(f.m, F(fn, 'attribute'));
+        const val = (y) => {
+          const i = f.ps.findIndex((q) => q.n === Tx(f.m, y).replace(/^\*/, ''));
+          return i < 0
+            ? [strOf(f.m, y) === null ? mk(UNK) : mk(Cn(strOf(f.m, y)), [T.str])]
+            : y.t === 'list_splat'
+              ? A.a.slice(i)
+              : [A.kw.get(f.ps[i].n) || A.a[i]];
+        };
+        const kw = (F(x, 'arguments')?.c || []).filter((y) => y.t === 'keyword_argument');
+        addRoute(
+          R,
+          k,
+          {
+            a: posN(x)
+              .filter((y) => y.t !== 'dictionary_splat')
+              .flatMap(val),
+            kw: new Map(kw.map((y) => [Tx(f.m, F(y, 'name')), val(F(y, 'value'))[0]])),
+          },
+          n,
+        );
+      }
+      x.c.forEach(w);
+    };
+    w(F(f.node, 'body'));
+  };
+  const addRoute = (R, name, A, n) => {
+    const kw = (k) => A.kw.get(k);
+    if (name === 'add_resource') {
+      for (const u of A.a.slice(1)) {
+        // self.add_resource(resource, *urls) の URL は、呼び出し元の引数から求める（ownReg）
+        const p = S1(u);
+        if (p !== null && A.a[0]) {
+          reg(R, p, A.a[0], [], n);
+        }
+      }
+      return;
+    }
+    const v = kw('view_func') || kw('endpoint') || A.a[name === 'add_url_rule' ? 2 : 1];
+    if (v && A.a[0]) {
+      reg(R, S1(A.a[0]), v, (kw('methods')?.items || []).map(S1).filter(Boolean), n);
+    }
+  };
   hook(P, 'call', (c, b, name, A, n) => {
     const ex = c.t.find((x) => x.k === 'ext');
     const p = ex?.p || '';
     const ln = last(p);
     const a0 = A.a[0];
     const kw = (k) => A.kw.get(k);
-    if (ex && RT.test(p) && !/^(django|rest_framework)\./.test(p)) {
+    // FastAPI・APIRouter・Flask などと、それらを継承したクラス
+    const cls = !ex && c.t.find((x) => x.k === 'cls')?.c;
+    const cp = cls && P.mro(cls).flatMap((x) => x.bx.filter(isRoute))[0];
+    if (cp || (ex && isRoute(p))) {
+      const ln = last(cp || p);
+      const own = cp ? superArgs(cls, A) : null;
       const r = mkR(
         n,
         ln,
-        pathOf(S1(kw('prefix') || kw('url_prefix')) || (ln === 'Namespace' && a0 ? S1(a0) : '') || ''),
+        pathOf(
+          (own ? own.p : S1(kw('prefix') || kw('url_prefix') || (ln === 'Namespace' ? kw('path') : null))) ||
+            (ln === 'Namespace' && a0 ? S1(a0) : '') ||
+            '',
+        ),
       );
       r.name = a0 && S1(a0);
+      if (!P.fr().dry) {
+        r.deps.push(...(own?.deps || []));
+      }
       r.m = P.fr().m;
       for (const d of kw('dependencies')?.items || []) {
         if (depV(d)) {
@@ -46,6 +140,7 @@ export function defineRouting(cx) {
         }
       }
       if (ln === 'Api' && a0?.router && live()) {
+        r.par = 1;
         a0.router.kids.push({ r, p: '' });
       }
       const lf = kw('lifespan');
@@ -57,14 +152,37 @@ export function defineRouting(cx) {
           }
         }
       }
-      return mk({ k: 'ses', n: '', lb: ln }, [T.xi(p)], { router: r });
+      return cp ? { ...P.construct0(cls, A, n), router: r } : mk({ k: 'ses', n: '', lb: ln }, [T.xi(p)], { router: r });
     }
     if (ex && /^(fastapi|starlette)\b/.test(p) && /^(Depends|Security)$/.test(ln)) {
       return mk(UNK, [], { dep: a0 ? a0.t.filter((x) => x.k === 'fn' || x.k === 'cls') : [] });
     }
-    if (b?.router && c.t.every((x) => x.k !== 'fn')) {
+    const mf = b?.router && c.t.find((x) => x.k === 'fn')?.f;
+    if (mf?.self && live()) {
+      ownReg(b.router, mf, A, n);
+    }
+    if (b?.router && !mf) {
       const R = b.router;
       const lv = live();
+      // 作成した後に、アプリケーションに対応付ける書き方
+      if (name === 'init_app' && a0?.router && R.kind === 'Api') {
+        if (lv) {
+          R.par = 1;
+          a0.router.kids.push({ r: R, p: '' });
+        }
+        return mk(UNK);
+      }
+      // Flask-RESTX の api.namespace(…)
+      if (name === 'namespace' && a0) {
+        const r = mkR(n, 'Namespace', pathOf(S1(kw('path')) ?? '/' + (S1(a0) || '')));
+        r.name = S1(a0);
+        r.m = P.fr().m;
+        if (lv) {
+          r.par = 1;
+          R.kids.push({ r, p: '' });
+        }
+        return mk({ k: 'ses', n: '', lb: 'Namespace' }, [T.xi('flask_restx.Namespace')], { router: r });
+      }
       if (/^(include_router|register_blueprint|mount|add_namespace|add_router|register|include_routes)$/.test(name)) {
         const r = (name === 'mount' ? A.a[1] || kw('app') : a0)?.router;
         const px =
@@ -86,22 +204,14 @@ export function defineRouting(cx) {
         return mk(UNK, [], { rd: { R, p: S1(a0) || '', ms: [name.toUpperCase()] } });
       }
       if (/^(add_api_route|add_url_rule|add_route|add_api_websocket_route)$/.test(name) && a0) {
-        const v = kw('view_func') || kw('endpoint') || A.a[name === 'add_url_rule' ? 2 : 1];
-        if (v && lv) {
-          reg(R, S1(a0), v, (kw('methods')?.items || []).map(S1).filter(Boolean), n);
+        if (lv) {
+          addRoute(R, name, A, n);
         }
         return mk(UNK);
       }
       if (name === 'add_resource' && a0) {
-        const cl = a0.t.find((x) => x.k === 'cls');
-        if (cl && lv) {
-          for (const u of A.a.slice(1)) {
-            for (const [k, f] of cl.c.fn) {
-              if (HTTP.test(k)) {
-                R.routes.push({ u: P.unit(f, cl.c), p: S1(u) || '', ms: [k.toUpperCase()], l: f.nl });
-              }
-            }
-          }
+        if (lv) {
+          addRoute(R, name, A, n);
         }
         return mk(UNK);
       }
@@ -167,8 +277,9 @@ export function defineRouting(cx) {
   const reg = (R, p, v, ms, n, deps) => {
     const cl = v.t.find((x) => x.k === 'cls') || (v.asv && T.cls(v.asv));
     if (cl) {
-      for (const [k, f] of cl.c.fn) {
+      for (const k of new Set(P.mro(cl.c).flatMap((x) => [...x.fn.keys()]))) {
         if (HTTP.test(k) && (!ms.length || ms.includes(k.toUpperCase()))) {
+          const f = P.findM(cl.c, k);
           R.routes.push({ u: P.unit(f, cl.c), p, ms: [k.toUpperCase()], l: f.nl });
         }
       }
@@ -177,6 +288,23 @@ export function defineRouting(cx) {
     for (const t of v.t) {
       if (t.k === 'fn') {
         R.routes.push({ u: P.unit(t.f, t.b?.c, t.hu), p, ms: ms.map((x) => x.toUpperCase()), l: n.l, deps });
+      }
+    }
+  };
+  /** クラスに付ける @ns.route(…)（Flask-RESTX など）。 */
+  P.clsDeco = (c) => {
+    if (!live()) {
+      return;
+    }
+    for (const d of c.dec) {
+      const fn = d.t === 'call' ? F(d, 'function') : null;
+      if (fn?.t === 'attribute' && Tx(c.m, F(fn, 'attribute')) === 'route') {
+        const R = P.ev(F(fn, 'object')).router;
+        if (R) {
+          for (const u of P.args(d).a) {
+            reg(R, S1(u) || '', mk(UNK, [T.cls(c)]), [], d);
+          }
+        }
       }
     }
   };

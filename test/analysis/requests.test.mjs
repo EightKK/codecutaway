@@ -63,6 +63,51 @@ describe('1 階層の URL', () => {
   });
 });
 
+describe('リクエストではない呼び出し', () => {
+  const api = `from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/{org}/terms")
+def terms(org: str):
+    return []
+
+@app.get("/{org}/users/{id}")
+def user(org: str, id: int):
+    return {}
+
+@app.get("/status")
+def status():
+    return {}
+`;
+
+  it('名前が get などで始まるだけの関数は、リクエストとみなさない', async () => {
+    const r = await analyzeWith(
+      files({
+        'main.py': api,
+        'src/path.js': "export function getNormalPath(p) { return p.replace('//', '/') }\n",
+        'src/menu.js': `import { getNormalPath } from './path'
+export function menu(r) { return [getNormalPath('/status'), getNormalPath(r.base + '/' + r.path)] }
+`,
+      }),
+    );
+    assert.deepEqual(calls(r), []);
+    assert.deepEqual(messages(r), []);
+  });
+
+  it('名前に api を含む変数のメソッドに渡した、URL ではない値を除く', async () => {
+    assert.deepEqual(calls(await request("tableApi.getColumn('status')", api)), []);
+    assert.deepEqual(calls(await request("client.getStatus('/status')", api)), ['a:GET /status']);
+  });
+
+  it('固定の部分と可変の部分が互い違いになる API を区別する', async () => {
+    // /users/{id} は、/{org}/terms ではなく、接頭辞が異なる API の候補になる
+    assert.deepEqual(calls(await request('const id = prompt(); axios.get(`/users/${id}`)', api)), [
+      'a:GET /{org}/users/{id} 推定',
+    ]);
+    assert.deepEqual(calls(await request("axios.get('/a/users/1')", api)), ['a:GET /{org}/users/{id}']);
+  });
+});
+
 describe('条件で処理を分ける API', { skip }, () => {
   const analyze = (code) =>
     analyzeJava(

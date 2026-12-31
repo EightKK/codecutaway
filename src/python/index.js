@@ -237,7 +237,14 @@ function loadModules(cx) {
       (x ? null : byPath.get((d ? d + '/' : '') + '__init__.py'));
     return f ? { f } : dirs.has(p) ? { d: p } : null;
   };
-  const modRef = (mod, m) => (typeof mod === 'string' ? findMod(mod, m.path) : relMod(mod.rel, mod.x));
+  const modRef = (mod, m) => {
+    if (typeof mod !== 'string') {
+      return relMod(mod.rel, mod.x);
+    }
+    // ライブラリーと同じ名前のファイル（models/tortoise.py など）から、そのライブラリーを取り込む書き方
+    const r = findMod(mod, m.path);
+    return r?.f?.path === m.path && !m.init ? null : r;
+  };
   const modName = (mod) => (typeof mod === 'string' ? mod : mod.x || last(mod.rel.replace(/\//g, '.')));
   const walkS = (n, f) => {
     for (const c of n.c) {

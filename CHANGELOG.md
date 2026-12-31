@@ -7,6 +7,21 @@
 - 「品質」に「共通化の候補」を追加。構造が同じメソッド・関数と、同じカラムに同じ値を設定している処理を検出し、相違点を表示する。
 - 「AI向けの出力（全体）」を追加。API とテーブルの対応、業務間の依存、複雑なメソッド、共通化の候補などから選択した内容を、依頼文とともに Markdown 形式で出力する。
 
+## 1.4.1
+
+### 修正
+
+- SQL\*Plus と psql のコマンド（`REM`・`PROMPT`・`SET DEFINE OFF` など）の直後にある `CREATE TABLE` などを読み取らない問題を修正。
+- Django の URL に、引数のないクラスのインスタンス（フィードなど）を指定すると、URL の解析が終了する問題を修正。`login_required(LotView.as_view())` のように包んだ View と、変数に代入した View にも対応。
+- Django REST Framework の `urlpatterns = router.urls` のように、ルーターの URL を直接使用する書き方を検出しない問題を修正。
+- FastAPI・APIRouter・Flask・Blueprint・Flask-RESTful の Api などを継承したクラスの、API の登録を検出しない問題を修正。
+- Flask-RESTX の、クラスに付けた `@ns.route` と `api.namespace` を検出しない問題を修正。
+- 名前が `get`・`delete` などで始まるだけの関数の呼び出しを、API のリクエストとみなす問題を修正。
+- URL の固定の部分とパスパラメーターが互い違いになる、別の API に対応付ける問題を修正。
+- AOP の対象のうち、`@Pointcut` で定義した `@annotation` を参照するものと、複数のクラスで同じ名前を使用するものを、正しく対応付けない問題を修正。`execution` と `@annotation` を組み合わせた条件にも対応。
+- Python の `cursor.execute(*args)` を含む関数を解析しない問題を修正。
+- `tortoise.py` のように、ライブラリーと同じ名前のファイルで定義したモデルを検出しない問題を修正。
+
 ## 1.4.0
 
 - 「影響調査」に「Git・SVN・CVS の差分から追加」を追加。`git diff`・`svn diff`・`cvs diff` の出力から、変更した行を含むメソッド・SQL・画面の操作・テーブルなどを調査の対象に追加し、影響を受ける画面と実行するテストを表示する。対応付けられない変更は、「確認が必要な変更」に表示する。
