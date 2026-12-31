@@ -1,11 +1,10 @@
 // AI 向けの出力。選択した要素の処理を理解するために必要な情報を、Markdown にまとめる。
-import { h, num } from './dom.js';
+import { checkField, limitField, outputDialog, selectField } from './ai-dialog.js';
 import { base, both, jp, kd, title } from './kinds.js';
+import { sourceBlock, table } from './markdown.js';
 import { G, S, closure } from './model.js';
 import { qText, queriesOf } from './query.js';
-import { save } from './save.js';
 import { canSeq, mermaid, seqModel } from './sequence.js';
-import { srcText } from './source.js';
 import { around, lockOrder, timeline, txHow, txLabel } from './transaction.js';
 import { ctxText, mNode, opNm, opsOf, updatesOf, wtText } from './updates.js';
 
@@ -91,26 +90,6 @@ function order(root, dbOnly) {
   return o;
 }
 
-const fence = (f) =>
-  /\.java$/.test(f)
-    ? 'java'
-    : /\.vue$/.test(f)
-      ? 'vue'
-      : /\.tsx?$/.test(f)
-        ? 'ts'
-        : /\.jsx?$/.test(f)
-          ? 'js'
-          : /\.sql$/.test(f)
-            ? 'sql'
-            : '';
-const cell = (s) =>
-  String(s ?? '')
-    .replace(/\|/g, '\\|')
-    .replace(/\n+/g, '<br>');
-const table = (H, R) =>
-  [`| ${H.join(' | ')} |`, `|${H.map(() => '---').join('|')}|`, ...R.map((r) => `| ${r.map(cell).join(' | ')} |`)].join(
-    '\n',
-  );
 /** 出力する Markdown と、上限のため省略した内容。 */
 export function aiText(id, o) {
   const n = G.N.get(id);
@@ -299,11 +278,10 @@ export function aiText(id, o) {
     let cnt = 0;
     const s = [];
     for (const m of ms) {
-      const t = srcText(m);
-      if (!t) {
+      const b = sourceBlock(m);
+      if (!b) {
         continue;
       }
-      const b = `### ${m.n}\n\n${jp(m) ? jp(m) + '\n\n' : ''}\`${m.f}:${m.l}\`\n\n\`\`\`${fence(m.f)}\n${t}\n\`\`\`\n`;
       if (b.length > left) {
         drop.push(`${m.n}（${base(m.f)}:${m.l}）`);
         continue;
@@ -331,143 +309,30 @@ export function aiText(id, o) {
 export function aiDialog(id) {
   S.ai ??= { p: { src: 1, tb: 1, upd: 1, qry: 1, tx: 1, seq: 1 }, ask: '', db: true, max: 100000 };
   const o = S.ai;
-  const n = G.N.get(id);
-  const ta = h('textarea', { readonly: true, 'aria-label': '出力する内容', cls: 'aix' });
-  const st = h('span', { cls: 'sub', role: 'status' });
-  let r;
-  const run = () => {
-    st.textContent = '作成中です。';
-    setTimeout(() => {
-      r = aiText(id, o);
-      ta.value = r.text;
-      ta.scrollTop = 0;
-      st.textContent =
-        `${num(r.text.length)} 文字` +
-        (r.drop.length ? `。上限を超えるため、${num(r.drop.length)} 件を省略しました。` : '');
-    }, 20);
-  };
-  const cp = h(
-    'button',
-    {
-      cls: 'btn pri',
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(ta.value);
-        } catch {
-          ta.select();
-          document.execCommand('copy');
-        }
-        cp.textContent = 'コピーしました';
-        setTimeout(() => {
-          cp.textContent = 'コピー';
-        }, 1800);
-      },
-    },
-    'コピー',
-  );
-  const d = h(
-    'dialog',
-    { cls: 'aid' },
-    h('h2', null, `AI向けの出力：${title(n)}`),
-    h(
-      'p',
-      { cls: 'sub' },
-      '処理の内容を理解するために必要な情報を、Markdown 形式でまとめます。社外のサービスに貼り付ける場合は、ソースコードの取り扱いの規則を確認してください。',
-    ),
-    h(
-      'div',
-      { cls: 'aio' },
-      h(
-        'label',
-        null,
-        '依頼文',
-        h(
-          'select',
-          {
-            onchange: (e) => {
-              o.ask = e.target.value;
-              run();
-            },
-          },
-          ASK.map(([v, t]) => h('option', { value: v, selected: o.ask === v }, t)),
-        ),
-      ),
-      h(
-        'label',
-        null,
-        '文字数の上限',
-        h(
-          'select',
-          {
-            onchange: (e) => {
-              o.max = +e.target.value;
-              run();
-            },
-          },
-          [30000, 60000, 100000, 200000, 1000000].map((v) =>
-            h('option', { value: v, selected: o.max === v }, v === 1000000 ? 'なし' : num(v)),
-          ),
-        ),
-      ),
-      h(
-        'label',
-        null,
-        h('input', {
-          type: 'checkbox',
-          checked: o.db,
-          onchange: (e) => {
-            o.db = e.target.checked;
-            run();
-          },
+  const name = title(G.N.get(id));
+  outputDialog({
+    title: `AI向けの出力：${name}`,
+    lead: '処理の内容を理解するために必要な情報を、Markdown 形式でまとめます。',
+    name,
+    make: () => aiText(id, o),
+    fields: (run) => [
+      [
+        selectField('依頼文', ASK, o.ask, (v) => {
+          o.ask = v;
+          run();
         }),
-        'テーブルの操作につながる処理のみ',
-      ),
-    ),
-    h(
-      'div',
-      { cls: 'aio' },
+        limitField(o, run),
+        checkField('テーブルの操作につながる処理のみ', o.db, (v) => {
+          o.db = v;
+          run();
+        }),
+      ],
       PARTS.map(([k, t]) =>
-        h(
-          'label',
-          null,
-          h('input', {
-            type: 'checkbox',
-            checked: !!o.p[k],
-            onchange: (e) => {
-              o.p[k] = e.target.checked ? 1 : 0;
-              run();
-            },
-          }),
-          t,
-        ),
+        checkField(t, !!o.p[k], (v) => {
+          o.p[k] = v ? 1 : 0;
+          run();
+        }),
       ),
-    ),
-    ta,
-    h(
-      'div',
-      { cls: 'act' },
-      st,
-      h('span', { cls: 'sp' }),
-      h('button', { cls: 'btn', onclick: () => d.close() }, '閉じる'),
-      h(
-        'button',
-        {
-          cls: 'btn',
-          onclick: () =>
-            save(
-              new Blob([ta.value], { type: 'text/markdown' }),
-              `${title(n)
-                .replace(/[\\/:*?"<>|\s]+/g, '_')
-                .replace(/^_+/, '')}.md`,
-            ),
-        },
-        '保存',
-      ),
-      cp,
-    ),
-  );
-  d.onclose = () => d.remove();
-  document.body.append(d);
-  d.showModal();
-  run();
+    ],
+  });
 }
