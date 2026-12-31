@@ -132,7 +132,7 @@ export const sub = (n) =>
                   : (n.d || '').split('\n')[0] ||
                     (n.k === 'method' ? n.g.split('.').slice(0, -1).slice(-2).join('.') : '');
 const short = (p) => p.replace(/^\/api(\/v\d+)?(?=\/)/, '');
-export const FLOW = new Set(['call', 'ref', 'http', 'has', 'child', 'db', 'view', 'aop', 'pub']);
+export { FLOW } from './model.js';
 export const EK = {
   call: '',
   ref: '渡す',

@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { ROOT } from '../analyze.mjs';
+import { gitDiff } from '../git.mjs';
 
 const HTML = path.join(ROOT, 'dist/codecutaway.html');
 /** 確認する画面。[タブ, 画面] */
@@ -389,6 +390,59 @@ describe('ブラウザーでの操作', () => {
     await saved.goto(pathToFileURL(file).href);
     await saved.waitForSelector('.nd[data-id="f:a.ts"]');
     await saved.close();
+    await p.close();
+  });
+
+  it('Git の差分から、影響を受ける画面と、確認が必要な変更を表示する', async () => {
+    const files = {
+      'vite.config.js': 'export default {}\n',
+      'settings.yml': 'rate: 2\n',
+      src: {
+        'api.js': "export function load() {\n  return fetch('/api/lots')\n}\n",
+        pages: {
+          'Lot.vue':
+            '<script setup>\nimport { load } from \'../api\'\n</script>\n<template>\n  <button @click="load">検索</button>\n</template>\n',
+        },
+      },
+    };
+    const diff = (name, now, old) => gitDiff({ [name]: now.replace(...old) }, { [name]: now }).toString();
+    const p = await openWith([['repo', files]]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text=/^影響調査/');
+    const side = () => p.innerText('.side');
+    assert.doesNotMatch(await side(), /null|undefined/);
+
+    const apply = async (text) => {
+      await p.click('text="Git の差分から追加"');
+      await p.setInputFiles('#difffile', { name: 'a.diff', mimeType: 'text/plain', buffer: Buffer.from(text) });
+      await p.waitForFunction((n) => document.querySelector('.gdt').value.length === n, text.length);
+      await p.click('dialog >> text="対象を追加"');
+    };
+    await apply('差分ではない文字列');
+    await p.waitForSelector('dialog .err >> text=/差分を読み取れません/');
+    await p.click('dialog >> text="戻る"');
+
+    // 対応付けられない変更だけの場合も、内容を表示する
+    await apply(diff('settings.yml', files['settings.yml'], ['2', '1']));
+    await p.waitForSelector('.gdn');
+    assert.match(await p.innerText('.center'), /確認が必要な変更（1）[\s\S]*settings\.yml:1[\s\S]*rate: 2/);
+
+    await apply(
+      diff('src/api.js', files.src['api.js'], ['lots', 'lot']) +
+        diff('settings.yml', files['settings.yml'], ['2', '1']) +
+        diff('README.md', '# 説明\n', ['説明', '概要']),
+    );
+    await p.waitForSelector('.gdn >> text=/ファイル 3 件/');
+    assert.match(await side(), /調査の対象（1）[\s\S]*対象を 1 件追加しました。[\s\S]*画像など 1 件[\s\S]*load/);
+    assert.match(await p.innerText('.iw'), /Lot[\s\S]*クリック「検索」/);
+    await p.click('.gdn .lnk');
+    assert.match(await p.innerText('.iw'), /settings\.yml:1[\s\S]*rate: 2/);
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('text="CSV出力"')]);
+    assert.match(fs.readFileSync(await download.path(), 'utf8'), /"settings\.yml","1","rate: 2"/);
+    assert.match(await p.evaluate(() => window.__codecutaway.G.impMd()), /## 確認が必要な変更/);
+
+    await p.click('.side >> text="すべて削除"');
+    assert.equal(await p.locator('.gdn').count(), 0);
     await p.close();
   });
 

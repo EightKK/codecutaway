@@ -1959,6 +1959,38 @@ dialog.aid {
 .aid .act {
   align-items: center;
 }
+.aix.gdt {
+  height: 34vh;
+}
+.gd p {
+  margin: 6px 0;
+}
+.gdc {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gdc code {
+  font: 12px/1.5 var(--mono);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--pane2);
+  overflow-wrap: anywhere;
+}
+.sw.imv {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.sw.imv button {
+  white-space: nowrap;
+}
+.gdn {
+  padding: 0 12px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
 /* 分類・対象・お気に入り */
 .subbar {
   display: flex;

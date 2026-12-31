@@ -3,7 +3,8 @@
 const isPy = (f) => /\.pyi?$/.test(f || '');
 
 /** 単語の間の空白と、`a + +b` のように除くと別の演算子になる空白は残す。 */
-const gap = (a, b) => (/[\w$\u0080-\uffff]/.test(a) && /[\w$\u0080-\uffff]/.test(b)) || (a === b && /[+-]/.test(a));
+export const gap = (a, b) =>
+  (/[\w$\u0080-\uffff]/.test(a) && /[\w$\u0080-\uffff]/.test(b)) || (a === b && /[+-]/.test(a));
 
 /** トークンを順につなぐ。re の 1 番目のグループは残す文字列、2 番目のグループは除くコメント。 */
 function join(t, re) {
@@ -28,14 +29,14 @@ function join(t, re) {
   return out;
 }
 
-const STR = String.raw`"""(?:\\[\s\S]|(?!""")[^\\])*"""|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'`;
-const REGEX = String.raw`(?<=(?:[=(,:;!&|?[{]|\breturn)\s*)\/(?![*\/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n[])+\/`;
+export const STR = String.raw`"""(?:\\[\s\S]|(?!""")[^\\])*"""|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'`;
+export const REGEX = String.raw`(?<=(?:[=(,:;!&|?[{]|\breturn)\s*)\/(?![*\/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\n[])+\/`;
 const CODE = new RegExp(
   `(${STR}|\`(?:\\\\[\\s\\S]|[^\\\\\`])*\`|${REGEX})|(\\s+|\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/|<!--[\\s\\S]*?-->|<%--[\\s\\S]*?--%>)|[\\s\\S]`,
   'g',
 );
 const PY_STR = String.raw`"""(?:\\[\s\S]|(?!""")[^\\])*"""|'''(?:\\[\s\S]|(?!''')[^\\])*'''|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'`;
-const PY = new RegExp(String.raw`(${PY_STR})|(\\\n|[^\S\n]+|#[^\n]*)|[\s\S]`, 'g');
+export const PY = new RegExp(String.raw`(${PY_STR})|(\\\n|[^\S\n]+|#[^\n]*)|[\s\S]`, 'g');
 
 /** Python のソースコード。1 行ごとに「インデントの深さ:内容」とする。括弧の中の改行は除く。 */
 function python(t) {
