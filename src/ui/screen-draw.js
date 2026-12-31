@@ -1,5 +1,5 @@
 // 画面の再現。解析した要素の木から、別の文書（iframe）の中に画面を作る。
-import { originInfo, shown, textOf, tidy } from './screen-data.js';
+import { hasLink, originInfo, shown, textOf, tidy } from './screen-data.js';
 import { libElement } from './screen-lib.js';
 import { addStyle, responsive, themeOf, utility } from './screen-style.js';
 import { G } from './model.js';
@@ -20,7 +20,7 @@ const dash = (k) => k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const safeCss = (s) => String(s).replace(/url\([^)]*\)/gi, 'none');
 
 /**
- * 画面を描画する。st.state は切り替えた条件、st.open は開いているダイアログ、st.mark は取得元のある値の強調。
+ * 画面を描画する。st.state は切り替えた条件、st.tab は選択したタブ、st.open は開いているダイアログ、st.mark は取得元のある値の強調。
  * ダイアログなどの一覧 { key, t, on } を返す。
  */
 export function drawScreen(doc, sc, st) {
@@ -115,6 +115,8 @@ export function drawScreen(doc, sc, st) {
       e.append(...l);
       return e;
     },
+    /** 選択しているタブか。 */
+    isTab: (n) => !!n?.tg?.length && (st.tab.get(n.tg[0]) ?? sc.t[n.tg[0]].d) === n.tg[1],
     isOpen: (n, a) => {
       const key = `${n.f}:${n.l}`;
       const def = a.modelValue === true || a.visible === true;
@@ -194,11 +196,17 @@ export function drawScreen(doc, sc, st) {
     if (n.a?.id && typeof n.a.id === 'string') {
       e.id = n.a.id;
     }
-    if (n.i || n.v) {
+    if (n.i || n.v || hasLink(n)) {
       e.classList.add('cc-hit');
     }
     if (n.sw) {
       e.classList.add('cc-sw');
+    }
+    if (n.tg?.length) {
+      e.classList.add('cc-sw');
+      if (d.isTab(n) && !e.classList.contains('v-tab')) {
+        e.classList.add('cc-tab');
+      }
     }
   }
 
@@ -331,5 +339,39 @@ export function drawScreen(doc, sc, st) {
       }
     }
   }
+  panes(doc, st);
   return [...overlays.values()];
+}
+
+/** Bootstrap のタブ（data-toggle="tab"）。見出しの href・data-target で指定した要素だけを表示する。 */
+export const paneOf = (e) => {
+  const s = e.getAttribute('data-bs-target') || e.getAttribute('data-target') || e.__cc?.a?.href || '';
+  return typeof s === 'string' && /^#[\w-]+$/.test(s) ? s.slice(1) : '';
+};
+export const PANE_HEAD = '[data-toggle=tab],[data-toggle=pill],[data-bs-toggle=tab],[data-bs-toggle=pill]';
+function panes(doc, st) {
+  const groups = new Map();
+  for (const e of doc.querySelectorAll(PANE_HEAD)) {
+    const p = doc.getElementById(paneOf(e));
+    if (p) {
+      const k = p.parentElement;
+      (groups.get(k) || groups.set(k, []).get(k)).push([e, p]);
+    }
+  }
+  for (const l of groups.values()) {
+    const cur =
+      l.find(([, p]) => st.pane.has(p.id)) ||
+      l.find(([e, p]) => p.classList.contains('active') || e.classList.contains('active')) ||
+      l[0];
+    for (const x of l) {
+      const [e, p] = x;
+      const on = x === cur;
+      e.classList.add('cc-sw');
+      for (const y of [e, e.closest('li'), p]) {
+        y?.classList.toggle('active', on);
+      }
+      p.style.display = on ? 'block' : 'none';
+      p.style.opacity = '1';
+    }
+  }
 }

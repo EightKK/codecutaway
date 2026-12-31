@@ -122,11 +122,12 @@ export function linkNavigation(cx) {
   for (const [vf, g] of sfc) {
     for (const t of g.tos) {
       if (t.text) {
-        navs.push({ h: 'f:' + vpath(vf), l: t.line, u: t.text.split('?')[0] });
+        const [u, q] = t.text.split(/[?#]/);
+        navs.push({ h: 'f:' + vpath(vf), l: t.line, u, ...(t.text.includes('?') ? { q } : {}) });
       } else {
         const e = exprAt.get(vf).get(t.gs);
         if (e) {
-          navTo(e, 'f:' + vpath(vf), t.line);
+          navTo(e, 'f:' + vpath(vf), t.line, t.el);
         }
       }
     }
@@ -224,7 +225,7 @@ export function finishFront(cx) {
     nodes,
     edges,
     http,
-    navs,
+    navs: navs.map((v) => (cx.wraps.has(v.h) ? { ...v, cm: 1 } : v)),
     errors,
     lits: urlTexts(),
     imports: importsOf(cx),

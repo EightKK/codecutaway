@@ -4,6 +4,7 @@ import { analyzeFront } from '../front/index.js';
 import { analyzeWeb } from '../front/web.js';
 import { isJinja, jinja } from '../python/link.js';
 import { hostOf, isExternal } from '../common/host.js';
+import { routeFinder } from '../common/route.js';
 import { byCondition } from './conditions.js';
 
 const STATIC = /\.(json|png|jpe?g|svg|css|js|txt|html?|xml|md|ico|pdf|wasm)$/i;
@@ -530,7 +531,7 @@ function prepareMatch(fx) {
     best.sc = bs;
     return best;
   };
-  Object.assign(fx, { hasEps, extApi, external, wild, match });
+  Object.assign(fx, { hasEps, extApi, external, match });
 }
 
 /** パラメーターで処理を分ける API の絞り込みと、画面を表示する API の処理を準備する。 */
@@ -765,6 +766,7 @@ function linkPages(fx) {
   };
   const seenH = new Set();
   fx.seenH = seenH;
+  const navAt = new Map();
   // 静的なリンクと、location による移動
   for (const v of [...(W?.navs || []), ...(GW?.navs || [])]) {
     for (const u0 of v.u) {
@@ -807,7 +809,11 @@ function linkPages(fx) {
             const k = v.h + '\n' + p;
             if (!seenV.has(k)) {
               seenV.add(k);
-              edges.push({ s: v.h, t: 'f:' + p, k: 'nav', l: v.l });
+              navAt.set(k, []);
+              edges.push({ s: v.h, t: 'f:' + p, k: 'nav', l: v.l, at: navAt.get(k) });
+            }
+            if (navAt.has(k) && !navAt.get(k).some(([l]) => l === v.l)) {
+              navAt.get(k).push([v.l]);
             }
           }
         }
@@ -1037,46 +1043,24 @@ function linkRequests(fx) {
 
 /** 画面の移動を登録する。 */
 function linkNavigation(fx) {
-  const { W, nIdx, edges, nodes, F, wild } = fx;
+  const { W, nIdx, edges, nodes, F } = fx;
 
-  // 画面の移動
-  const pages = F.nodes
-    .filter((x) => x.k === 'page' && x.route && !/\*$/.test(x.route))
-    .map((x) => ({ n: x, s: x.route.split('/').slice(1) }));
-  const sn = new Set();
+  // 画面の移動。at は、移動する箇所ごとの [行, クエリー]。cm は、API の共通処理からの移動（ログイン画面など）
+  const find = routeFinder(F.nodes);
+  const sn = new Map();
   for (const v of F.navs) {
-    const us = v.u
-      .replace(/(.)\/$/, '$1')
-      .split('/')
-      .slice(1);
-    let b = null;
-    let bs = -1;
-    for (const p of pages) {
-      if (p.s.length !== us.length) {
-        continue;
-      }
-      let sc = 0;
-      const ok = p.s.every((x, q) => {
-        if (x[0] === ':') {
-          sc += wild(us[q]) ? 2 : 1;
-          return true;
-        }
-        if (x === us[q]) {
-          sc += 3;
-          return true;
-        }
-        return false;
-      });
-      if (ok && sc > bs) {
-        b = p.n;
-        bs = sc;
-      }
-    }
-    if (b) {
+    const b = find(v.u);
+    if (b && !v.h.startsWith(b.id)) {
       const k = v.h + '\n' + b.id;
-      if (!sn.has(k) && !v.h.startsWith(b.id)) {
-        sn.add(k);
-        edges.push({ s: v.h, t: b.id, k: 'nav', l: v.l });
+      if (!sn.has(k)) {
+        const e = { s: v.h, t: b.id, k: 'nav', l: v.l, at: [], ...(v.cm ? { cm: 1 } : {}) };
+        sn.set(k, e);
+        edges.push(e);
+      }
+      const { at } = sn.get(k);
+      const x = [v.el || v.l, ...(v.q ? [v.q] : [])];
+      if (!at.some((y) => y.join() === x.join())) {
+        at.push(x);
       }
     }
   }

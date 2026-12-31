@@ -624,6 +624,9 @@ export function defineHttp(cx) {
   const seenSum = new Set();
   const used = new Set();
   cx.used = used;
+  // URL の全体を引数で受け取る、API の共通処理
+  const wraps = new Set();
+  cx.wraps = wraps;
   let sumCount = 0;
   let grp = 0;
   function addHttp(h, line, us, m, txt, n, ok0, gp, og = { n, via: [] }) {
@@ -666,6 +669,9 @@ export function defineHttp(cx) {
           continue;
         }
         seenSum.add(key);
+        if (/^\u0001[^|]*\|\d+\|\u0002/.test(s)) {
+          wraps.add(f);
+        }
         sumCount++;
         (sums.get(f) || sums.set(f, []).get(f)).push({
           s,
@@ -679,19 +685,42 @@ export function defineHttp(cx) {
       }
     }
   }
-  function navTo(a, h, line) {
+  const unbox = (l) => l.flatMap((x) => x.box || [x]);
+  const isObj = (x) => x.n && ts.isObjectLiteralExpression(x.n);
+  /** 画面の移動を登録する。el は、リンクの要素の行。 */
+  function navTo(a, h, line, el) {
     if (!a) {
       return;
     }
-    const it = ev(a)
-      .flatMap((x) => (x.box ? x.box : [x]))
-      .flatMap((x) => (x.n && ts.isObjectLiteralExpression(x.n) ? prop(x, 'path', 0) : [x]))
-      .flatMap((x) => x.box || [x]);
-    for (const s of strs(it)) {
-      if (s.startsWith('/')) {
-        navs.push({ h, l: line, u: s.split('?')[0] });
+    for (const x of unbox(ev(a))) {
+      const qs = isObj(x) ? queries(x) : [''];
+      for (const s of strs(isObj(x) ? unbox(prop(x, 'path', 0)) : [x])) {
+        if (!s.startsWith('/')) {
+          continue;
+        }
+        const [u, rest = ''] = s.split('#')[0].split('?');
+        const fixed = rest.split('&').filter((z) => /^[\w.-]+=[\w.-]+$/.test(z));
+        for (const q of fixed.length ? [fixed.join('&')] : qs) {
+          navs.push({ h, l: line, u, ...(el ? { el } : {}), ...(q ? { q } : {}) });
+        }
       }
     }
+  }
+  /** 移動先のクエリーのうち、値が決まっているもの。値の候補が複数ある場合は、組み合わせの一覧とする。 */
+  function queries(x) {
+    let out = [''];
+    for (const o of unbox(prop(x, 'query', 0))
+      .filter(isObj)
+      .slice(0, 1)) {
+      for (const p of o.n.properties) {
+        const k = p.name && ts.isIdentifier(p.name) ? p.name.text : p.name?.text;
+        const l = k ? strs(unbox(prop(o, k, 0))).filter((s) => /^[\w-]+$/.test(s)) : [];
+        if (l.length) {
+          out = out.flatMap((a) => l.map((v) => `${a}${a && '&'}${k}=${v}`)).slice(0, 12);
+        }
+      }
+    }
+    return out;
   }
   cx.cnt = 0;
 }

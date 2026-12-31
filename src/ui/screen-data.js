@@ -1,4 +1,5 @@
 // 画面の項目の一覧。入力欄の登録先と、表示する値の取得元を求める。
+import { routeFinder } from '../common/route.js';
 import { both, jp } from './kinds.js';
 import { G, closure } from './model.js';
 import { opsOf, updatesOf, valuesOf } from './updates.js';
@@ -33,6 +34,18 @@ export function toggle(sc, [g, i], state) {
     state.delete(chainKey(c));
   } else {
     state.set(chainKey(c), v);
+  }
+}
+/** タブを選択する。st.tab は、タブの組ごとの選択した番号。 */
+export function selectTab(sc, [g, i], st) {
+  st.tab.set(g, i);
+  for (const [j, b] of sc.t[g].s[i]) {
+    const c = sc.w[j];
+    if (b === c.d) {
+      st.state.delete(chainKey(c));
+    } else {
+      st.state.set(chainKey(c), b);
+    }
   }
 }
 /** 要素の表示の条件の一覧。 */
@@ -345,7 +358,178 @@ export function targetOf(id, n) {
   return o;
 }
 
-/** 画面の項目の一覧。{ k: 'in' | 'out' | 'ev', n, t, req, hd } の配列。hd は表の見出し。 */
+// ---------- 移動先の画面 ----------
+/** 値が決まらない部分を {x} とした文字列。 */
+const pattern = (v) => (v?.x ? v.x.map((p) => (typeof p === 'string' ? p : '{x}')).join('') : v?.o ? '{x}' : v);
+/** リンク先の指定。{ u: URL, q: クエリー } を返す。指定がない場合は null、値が決まらない場合は u が null。 */
+function linkOf(n) {
+  const to =
+    n.a?.to ?? (/^(router|nuxt)-?link$|(^|-)(btn|button|card|list-item|chip|link)$|^a$/i.test(n.n) ? n.a?.href : null);
+  if (to === null || to === undefined || to === false || to === '') {
+    return null;
+  }
+  const isObj = typeof to === 'object' && !to.x && !to.o;
+  const s = pattern(isObj ? to.path : to);
+  if (typeof s !== 'string') {
+    return isObj && to.query ? { u: '', q: queryOf(to.query) } : { u: null, q: '' };
+  }
+  const [u, q = ''] = s.split('#')[0].split('?');
+  // 画面の中の位置、外部のサイト、ファイルは対象外
+  if (/^(#|[a-z]+:|\/\/)/i.test(s) || /\.(csv|pdf|xlsx?|docx?|zip|png|jpe?g|svg|txt|bpmn)$/i.test(u)) {
+    return null;
+  }
+  return { u: /^\/|^$/.test(u) ? u : null, q: q || queryOf(to.query) };
+}
+const queryOf = (o) =>
+  Object.entries(o || {})
+    .filter(([, v]) => typeof v === 'string' || typeof v === 'number')
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+export const hasLink = (n) => !!n.n && linkOf(n) !== null;
+
+/** 多くの画面の操作から共通で呼び出される処理か。認証の期限が切れた場合の移動などを、操作の移動先に含めないために使用する。 */
+function isCommon(id) {
+  G.cmn ??= new Map();
+  if (!G.cmn.has(id)) {
+    const at = new Set();
+    for (const i of closure([id], -1).keys()) {
+      const n = G.N.get(i);
+      if (n.k === 'event') {
+        at.add(n.f);
+      }
+    }
+    G.cmn.set(id, at.size > Math.max(10, Object.keys(G.r.screens.list).length * 0.3));
+  }
+  return G.cmn.get(id);
+}
+
+/** リンク・操作の、移動先の画面。{ id, q } の配列。候補が複数ある場合は、すべて含める。 */
+export function movesOf(sc, n) {
+  if (!n?.n) {
+    return [];
+  }
+  G.mv ??= new Map();
+  if (G.mv.has(n)) {
+    return G.mv.get(n);
+  }
+  const out = [];
+  const put = (id, q = '') => {
+    if (screenOf(id) && !out.some((x) => x.id === id && x.q === q)) {
+      out.push({ id, q });
+    }
+  };
+  /** 接続のうち、ok に該当する位置の移動先。サーバー側で画面を決める場合は、API の処理からたどる。 */
+  const seen = new Set();
+  const edges = (id, ok = () => true) => {
+    for (const e of G.out.get(id) || []) {
+      const at = (e.at || [[e.l]]).filter(([l]) => ok(l));
+      if (e.k === 'nav' && !e.cm) {
+        at.forEach(([, q]) => put(e.t, q));
+      }
+      if (at.length && (e.k === 'nav' || e.k === 'http') && G.N.get(e.t).k === 'api') {
+        follow([e.t]);
+      }
+    }
+  };
+  /** 処理と、処理が呼び出す関数・API の移動先。画面・部品の全体の移動は含めない。 */
+  const follow = (ids) => {
+    const part = /^(page|comp|module|table)$/;
+    for (const i of closure(ids, 1, true, (x) => part.test(G.N.get(x).k)).keys()) {
+      if (!seen.has(i) && (ids.includes(i) || (!part.test(G.N.get(i).k) && !isCommon(i)))) {
+        seen.add(i);
+        edges(i);
+      }
+    }
+  };
+  const to = linkOf(n);
+  if (to) {
+    G.route ??= routeFinder(G.r.nodes);
+    const p = to.u === '' ? { id: sc.id } : to.u && G.route(to.u);
+    if (p) {
+      put(p.id, to.q);
+    } else if (n.f !== undefined) {
+      edges('f:' + G.r.screens.files[n.f], (l) => l === n.l);
+    }
+  }
+  if (n.v?.length) {
+    follow(n.v.filter((i) => G.N.has(i)));
+  }
+  // 移動先のタブが分かる場合は、分からない候補を除く
+  const l = out.filter((x) => x.q || !out.some((y) => y.id === x.id && y.q));
+  G.mv.set(n, l);
+  return l;
+}
+
+/** 画面の中のタブ。{ g: 組の番号, i: 値の番号, t: 名称 } の配列。 */
+function tabsOf(sc) {
+  if (!sc.tl) {
+    sc.tl = [];
+    const w = (l) => {
+      for (const n of l || []) {
+        if (n?.n) {
+          if (n.tg?.length && !sc.tl.some((x) => x.g === n.tg[0] && x.i === n.tg[1])) {
+            const t = innerText(sc, n.k) || textOf(sc, n.a?.text ?? n.a?.title ?? n.a?.label ?? n.a?.ariaLabel);
+            sc.tl.push({ g: n.tg[0], i: n.tg[1], t });
+          }
+          w(n.k);
+          Object.values(n.sl || {}).forEach(w);
+        }
+      }
+    };
+    w(sc.k);
+  }
+  return sc.tl;
+}
+/** 移動先のクエリーで選択するタブ（?tab=... など）。 */
+export function tabsFor(id, q) {
+  const sc = screenOf(id);
+  if (!q || !sc?.t) {
+    return [];
+  }
+  return q.split('&').flatMap((x) => {
+    const [k, v] = x.split('=');
+    // 番号は、データの ID と区別できないため、タブを表す名前の項目だけを対象にする
+    const ok = !/^\d+$/.test(v) || /tab|view|step|panel|mode/i.test(k);
+    return ok ? tabsOf(sc).filter((t) => String(sc.t[t.g].v[t.i]) === v) : [];
+  });
+}
+/**
+ * タブを選択したときの移動先。タブごとに画面が分かれている場合に、囲んでいる部品の移動先 l から、
+ * 同じ一覧のタブのうち、選択したタブが最初に選択されている画面を求める。求められない場合は l を返す。
+ */
+export function tabMoves(sc, [g, i], l) {
+  const key = JSON.stringify(sc.t[g].v);
+  const r = l.filter((m) => screenOf(m.id).t?.some((x) => x.d === i && JSON.stringify(x.v) === key));
+  return r.length ? r : l;
+}
+/** 画面の部分にある、移動先の画面の一覧。全画面に共通する部分（メニューなど）の移動先は含めない。 */
+export function pageMoves(sc) {
+  if (!sc.ml) {
+    sc.ml = [];
+    const w = (l, pg) => {
+      for (const n of l || []) {
+        if (!n?.n) {
+          continue;
+        }
+        const on = pg || n.pg;
+        for (const m of on ? movesOf(sc, n) : []) {
+          if (m.id !== sc.id && !sc.ml.some((x) => x.id === m.id && x.q === m.q)) {
+            sc.ml.push(m);
+          }
+        }
+        w(n.k, on);
+        w(n.cell, on);
+        n.tb?.r.forEach((r) => w(r, on));
+        Object.values(n.sl || {}).forEach((s) => w(s, on));
+      }
+    };
+    // 共通の部分を区別できない画面では、すべての移動先を対象にする
+    w(sc.k, !JSON.stringify(sc.k).includes('"pg":1'));
+  }
+  return sc.ml;
+}
+
+/** 画面の項目の一覧。{ k: 'in' | 'out' | 'ev' | 'nv', n, t, req, hd } の配列。hd は表の見出し。 */
 export function itemsOf(id) {
   const sc = screenOf(id);
   if (!sc) {
@@ -414,6 +598,11 @@ export function itemsOf(id) {
         const t = form || innerText(sc, n.k) || textOf(sc, n.a?.text ?? n.a?.title ?? n.a?.ariaLabel ?? n.a?.label);
         if (t && !n.tb) {
           put({ k: 'ev', n, t: t.slice(0, 40), w, pg: d.pg });
+        }
+      } else if (hasLink(n)) {
+        const t = innerText(sc, n.k) || textOf(sc, n.a?.text ?? n.a?.title ?? n.a?.ariaLabel ?? n.a?.label);
+        if (t && movesOf(sc, n).length) {
+          put({ k: 'nv', n, t: t.slice(0, 40), w, pg: d.pg });
         }
       }
       if (n.tb) {

@@ -123,10 +123,9 @@ export function registerEvents(cx) {
         }
       }
     }
-    if (P === pascal(vpath(vf).split('/').pop().replace('.vue', ''))) {
-      return vf;
-    }
-    return autoComp.get(P) || null;
+    // Nuxt が自動で読み込む部品は、同じ名前の画面から使用する場合も、部品を優先する
+    const own = P === pascal(vpath(vf).split('/').pop().replace('.vue', ''));
+    return autoComp.get(P) || (own ? vf : null);
   };
   const idx = new Map(nodes.map((n) => [n.id, n]));
   const anon = [];

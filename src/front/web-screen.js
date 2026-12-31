@@ -88,6 +88,9 @@ function pageOf(cx, q, fileNo) {
   head(st, q);
   // 共通のレイアウトがある場合は、レイアウトの中に画面の内容を配置する
   const base = layouts(st, q, env);
+  if (base !== env) {
+    markPage(base.ins, fileNo(q.f.path));
+  }
   const { h, body, l } = bodyOf(base);
   const k = nodes(st, l, base);
   if (!k.some(visible)) {
@@ -110,6 +113,18 @@ function pageOf(cx, q, fileNo) {
     css: [...st.css],
     ...(st.style.length ? { st: st.style } : {}),
   };
+}
+/** 共通のレイアウトに配置する内容のうち、画面ごとの部分に pg を付ける。f は、画面のファイルの番号。 */
+function markPage(ins, f) {
+  const own = (n) => n?.n && (n.f === f || (n.k || []).some(own));
+  for (const [name, get] of ins) {
+    ins.set(name, () => {
+      const l = get();
+      return Array.isArray(l) && (/^(body|content|main)$/i.test(name) || l.some(own))
+        ? l.map((n) => (n?.n ? { ...n, pg: 1 } : n))
+        : l;
+    });
+  }
 }
 /** 画面の本文（body の中）の要素の一覧。 */
 export function bodyOf(env) {
@@ -423,6 +438,11 @@ export function plain(st, x, n, env) {
   }
   if (type && tag === 'input') {
     out.type = type;
+  }
+  // リンクの URL。Struts・JSF のタグでは、アクションや画面の名称を指定する
+  const href = th(a, 'href') ? st.cx.thUrl(th(a, 'href')) : (a.href ?? a.page ?? a.action ?? a.outcome);
+  if (tag === 'a' && href) {
+    out.href = pack(split(st, href, e));
   }
   // 入力欄の項目名と、最初に表示する値
   const fd = env.field?.(x) || q.fields.find((z) => z.x === x);

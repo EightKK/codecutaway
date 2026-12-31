@@ -41,7 +41,7 @@ const WINDOW =
 export function evaluator(cx) {
   const { ck, isFn, symAt, fnId, callsTo } = cx;
   const assigns = assignIndex(symAt);
-  const x = { cx, ev, prop, call, declValue, loaded, apiAt: cx.apiAt, steps: 0, depth: 0, touched: 0 };
+  const x = { cx, ev, prop, call, declValue, loaded, apiAt: cx.apiAt, steps: 0, depth: 0, touched: 0, hit: 0 };
   const modules = new Map();
 
   /** 変数を宣言している関数・ファイルの frame。 */
@@ -162,6 +162,108 @@ export function evaluator(cx) {
     }
     x.depth--;
     return hit ?? (pushed.length && (!v0 || Array.isArray(v0)) ? pushed : v0);
+  }
+
+  /**
+   * 初期値が false の変数を、画面を開いたときの処理（onMounted、immediate を指定した watch など）で true にするか。
+   * false に戻す処理がある変数（読み込み中の表示など）は、対象にしない。
+   */
+  function raised(rx) {
+    for (const { decl, f } of rx) {
+      if (typeof decl === 'string') {
+        continue;
+      }
+      const l = assigns(decl.getSourceFile()).get(decl) || [];
+      if (l.length && l.every((a) => a.rhs.kind === SK.TrueKeyword && !a.path.length)) {
+        if (l.some((a) => atStart(a.rhs, f))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  /** 画面を開いたときに実行する処理か。if の条件も評価する。 */
+  function atStart(n, f) {
+    for (let c = n, p = n.parent; p; c = p, p = p.parent) {
+      if (ts.isIfStatement(p) && c !== p.expression) {
+        const r = truth(ev(p.expression, f));
+        if (r.v !== (c === p.thenStatement)) {
+          return false;
+        }
+      } else if (isFn(p)) {
+        const call = p.parent;
+        const name = ts.isCallExpression(call) && call.arguments.includes(p) ? call.expression.getText() : '';
+        return (
+          /^(onMounted|onBeforeMount|onActivated|watchEffect)$/.test(name) ||
+          (name === 'watch' && /\bimmediate:\s*true\b/.test(call.arguments[2]?.getText() || ''))
+        );
+      } else if (!ts.isBinaryExpression(p) && !ts.isExpressionStatement(p) && !ts.isBlock(p)) {
+        return ts.isSourceFile(p);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * v-model などの対象の変数。一時的に別の値を設定できるように、{ id, key, get, set } を返す。
+   * set は、元の値に戻す関数を返す。変数を特定できない場合は null。
+   * all は、値を参照した回数（x.hit）を数えられないことを表す。
+   */
+  function slotOf(n, f) {
+    while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n))) {
+      n = n.expression;
+    }
+    if (!n) {
+      return null;
+    }
+    const inMap = (id, m, key, get) => ({
+      id,
+      key,
+      all: 1,
+      get,
+      set: (v) => {
+        const had = m.has(key);
+        const old = m.get(key);
+        m.set(key, typeof key === 'string' ? v : { v, t: 1 });
+        return () => (had ? m.set(key, old) : m.delete(key));
+      },
+    });
+    const ofRef = (r) => ({
+      id: r,
+      key: '',
+      get: () => plainRef(r),
+      set: (v) => {
+        const old = r.get;
+        r.get = () => {
+          x.hit++;
+          return v;
+        };
+        return () => (r.get = old);
+      },
+    });
+    if (ts.isIdentifier(n)) {
+      const v = ev(n, f);
+      const d = symAt(n)?.valueDeclaration;
+      if (v instanceof Ref) {
+        return ofRef(v);
+      }
+      return d && ts.isPropertyAssignment(d) && isInData(d)
+        ? inMap(d, owner(d, f).memo, d, () => plainRef(ev(n, f)))
+        : null;
+    }
+    if (!ts.isPropertyAccessExpression(n)) {
+      return null;
+    }
+    const b = ev(n.expression, f);
+    if (b instanceof Ref && n.name.text === 'value') {
+      return ofRef(b);
+    }
+    const o = plainRef(b);
+    const r = o instanceof Obj ? o.m.get(n.name.text) : null;
+    if (r instanceof Ref) {
+      return ofRef(r);
+    }
+    return o instanceof Obj ? inMap(o, o.m, n.name.text, () => plainRef(ev(n, f))) : null;
   }
 
   /** push で追加する値。固定の一覧の繰り返しの中では、要素ごとに求める。 */
@@ -770,6 +872,6 @@ export function evaluator(cx) {
     return v instanceof Unk ? v : other(n.getText());
   }
 
-  Object.assign(x, { ck, truth, equals, plainRef, owner, optionMember });
+  Object.assign(x, { ck, truth, equals, plainRef, owner, optionMember, raised, slotOf });
   return x;
 }

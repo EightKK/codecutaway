@@ -57,6 +57,28 @@ export class Obj {
   }
 }
 
+/**
+ * 部品の props。re は、状態（ref など）によって変わる値を求め直す方法。
+ * 別のタブを選択した場合の表示を求めている間（x.alt がある間）は、保存した値を使用しない。
+ */
+export class Props extends Obj {
+  constructor(x, re) {
+    super();
+    this.x = x;
+    this.re = re;
+  }
+  get(k) {
+    const r = this.re?.get(k);
+    if (r) {
+      this.x.touched++;
+      if (this.x.alt) {
+        return r.get();
+      }
+    }
+    return super.get(k);
+  }
+}
+
 export const other = (t) => new Unk([{ k: 'other', t: String(t).replace(/\s+/g, ' ').slice(0, 80), p: [] }]);
 
 /** 値に含まれる、実行時に決まる値の取得元。 */

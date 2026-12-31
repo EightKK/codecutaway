@@ -401,7 +401,8 @@ function tabs(n, a, d) {
   const e = d.el('div', `v-tabs v-tabs--density-${a.density || 'default'}`, d.kids(n));
   const v = a.modelValue;
   const l = [...e.querySelectorAll('.v-tab')];
-  const sel = l.find((t) => t.__cc?.a?.value !== undefined && t.__cc.a.value === v) || l[0];
+  const sel =
+    l.find((t) => d.isTab(t.__cc)) || l.find((t) => t.__cc?.a?.value !== undefined && t.__cc.a.value === v) || l[0];
   sel?.classList.add('v-tab--selected');
   if (sel && a.color) {
     tint(sel, a.color, d);

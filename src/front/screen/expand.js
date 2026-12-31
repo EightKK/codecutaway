@@ -2,7 +2,8 @@
 import ts from 'typescript';
 import { elemOf } from './builtins.js';
 import { Frame } from './evaluate.js';
-import { Fn, Maybe, Mix, Obj, Ref, Unk, concat, originsOf, plain, truth } from './values.js';
+import { MODEL, PANES, TABS, fixedSlot, join, putTabs, setterOf } from './tabs.js';
+import { Fn, Maybe, Mix, Obj, Props, Ref, Unk, concat, originsOf, plain, truth } from './values.js';
 
 const camel = (s) => s.replace(/-(\w)/g, (z, c) => c.toUpperCase());
 /** 子要素だけを表示する部品。 */
@@ -59,7 +60,7 @@ export function expander(cx, x) {
     if (m) {
       return m;
     }
-    spots.set(vf, (m = { e: new Map(), d: new Map() }));
+    spots.set(vf, (m = { e: new Map(), d: new Map(), ev: new Map() }));
     const sf = prog.getSourceFile(vf);
     const from = sfc.get(vf).segs.tplStart;
     const w = (n) => {
@@ -67,6 +68,8 @@ export function expander(cx, x) {
         m.e.set(n.getStart(sf) + 1, n.expression);
       } else if (ts.isCallExpression(n) && n.expression.getText(sf) === '__iter') {
         m.e.set(n.expression.end + 1, n.arguments[0]);
+      } else if (ts.isCallExpression(n) && n.expression.getText(sf) === '__ev') {
+        m.ev.set(+n.arguments[0].text, n.arguments[1]);
       } else if (ts.isVariableDeclaration(n)) {
         m.d.set(n.name.getStart(sf), n);
       }
@@ -155,10 +158,13 @@ export function expander(cx, x) {
     return o;
   }
 
-  /** 部品の1回の使用を表す情報。slots は渡されたスロット、chain は v-model の指定箇所。 */
-  function instance(vf, attrs, slots, chain) {
+  /**
+   * 部品の1回の使用を表す情報。slots は渡されたスロット、chain は v-model の指定箇所、
+   * re は状態によって変わる値を求め直す方法。
+   */
+  function instance(vf, attrs, slots, chain, re) {
     const info = infoOf(vf);
-    const inst = { vf, slots, props: new Obj(), options: info.options, chain, frame: null };
+    const inst = { vf, slots, props: new Props(x, re), options: info.options, chain, frame: null };
     inst.frame = new Frame(prog.getSourceFile(vf), null, inst);
     const rest = new Map();
     for (const [k, v] of attrs) {
@@ -188,12 +194,12 @@ export function expander(cx, x) {
 
   // ---------- 展開 ----------
   /** env：vf ファイル、f 変数の値、inst 部品、lab 祖先の項目名、row 表の1行、d 深さ */
-  function component(vf, attrs, slots, env, chain = {}) {
+  function component(vf, attrs, slots, env, chain = {}, re = null) {
     const g = sfc.get(vf);
     if (!g?.root || env.d > DEPTH) {
       return [];
     }
-    const { inst, rest } = instance(vf, attrs, slots, chain);
+    const { inst, rest } = instance(vf, attrs, slots, chain, re);
     x.used.add(vf);
     const roots = g.root.children.filter((c) => c.type === 1);
     const single =
@@ -258,7 +264,8 @@ export function expander(cx, x) {
     } else if (cond.name === 'else' && chain.id === undefined) {
       return element(c, env);
     }
-    const w = branch(chain, cond.exp?.content || 'それ以外', r.v && !chain.v, c.loc.start.line, env);
+    const test = cond.name === 'else' ? () => true : () => truth(evalAt(cond.exp, env)).v;
+    const w = branch(chain, cond.exp?.content || 'それ以外', r.v && !chain.v, c.loc.start.line, env, test);
     const l = element(c, env);
     // 開閉の状態が実行時に決まるダイアログは、最初は閉じて表示する
     if (r.v && !r.sure && isModal(l)) {
@@ -288,14 +295,15 @@ export function expander(cx, x) {
       g.or ??= no;
     }
   }
-  /** 条件の分岐を1つ加える。 */
-  function branch(chain, text, on, line, env) {
+  /** 条件の分岐を1つ加える。test は、条件を求め直す方法。 */
+  function branch(chain, text, on, line, env, test) {
     if (chain.id === undefined) {
       chain.id = x.chains.length;
-      x.chains.push({ c: [], d: -1, f: x.fileNo(env.vf), l: line });
+      x.chains.push({ c: [], d: -1, f: x.fileNo(env.vf), l: line, t: [] });
     }
     const g = x.chains[chain.id];
     g.c.push(text.replace(/\s+/g, ' ').slice(0, 200));
+    g.t.push(test);
     if (on) {
       g.d = g.c.length - 1;
     }
@@ -377,6 +385,16 @@ export function expander(cx, x) {
     const cls = [];
     const css = [];
     const bind = [];
+    const re = new Map();
+    /** 値を評価する。状態によって変わる場合は、求め直す方法も登録する。 */
+    const live = (k, exp) => {
+      const t0 = x.touched;
+      const v = evalAt(exp, env);
+      if (x.touched > t0) {
+        re.set(camel(k), { get: () => evalAt(exp, env), exp, env });
+      }
+      return v;
+    };
     for (const p of n.props) {
       if (p.type === 6) {
         const v = p.value?.content ?? '';
@@ -391,10 +409,10 @@ export function expander(cx, x) {
       }
       if (p.name === 'model') {
         bind.push({ k: p.arg?.content || 'modelValue', exp: p.exp, line: p.loc.start.line });
-        a.set(p.arg?.content || 'modelValue', evalAt(p.exp, env));
+        a.set(p.arg?.content || 'modelValue', live(p.arg?.content || 'modelValue', p.exp));
       } else if (p.name === 'bind') {
-        const v = evalAt(p.exp, env);
         const k = p.arg?.content;
+        const v = k ? live(k, p.exp) : evalAt(p.exp, env);
         if (!k) {
           for (const [q, w] of v instanceof Obj ? [...v.m.keys()].map((z) => [z, x.prop(v, z)]) : []) {
             a.set(q, w);
@@ -413,7 +431,7 @@ export function expander(cx, x) {
         const t0 = x.touched;
         const c = truth(evalAt(p.exp, env));
         if (!c.v || !c.sure || x.touched > t0) {
-          a.set('$show', { t: p.exp.content, on: c.v });
+          a.set('$show', { t: p.exp.content, on: c.v, test: () => truth(evalAt(p.exp, env)).v });
         }
       } else if (p.name === 'text' || p.name === 'html') {
         a.set('$text', evalAt(p.exp, env));
@@ -428,7 +446,7 @@ export function expander(cx, x) {
         a.set(k, v);
       }
     }
-    return { a, cls: cls.join(' ').trim(), css: css.filter(Boolean).join(';'), bind };
+    return { a, cls: cls.join(' ').trim(), css: css.filter(Boolean).join(';'), bind, re };
   }
   function classes(v) {
     v = v instanceof Ref ? v.get() : v;
@@ -539,7 +557,7 @@ export function expander(cx, x) {
     if (/^(nuxt-page|NuxtPage|router-view|RouterView)$/.test(tag)) {
       return env.page ? env.page({ ...env, page: null }) : [];
     }
-    const { a, cls, css, bind } = attributes(n, env);
+    const { a, cls, css, bind, re } = attributes(n, env);
     if (/^(nuxt-layout|NuxtLayout)$/.test(tag)) {
       const l = x.layoutOf(a.get('name'));
       return l ? component(l, new Map(), slotsOf(n, env), env) : children(n.children, { ...env, extra: null });
@@ -559,16 +577,16 @@ export function expander(cx, x) {
       if (css) {
         attrs.set('$style', css);
       }
-      out = component(vf, attrs, slotsOf(n, inner), inner, chain).map((e) =>
+      out = component(vf, attrs, slotsOf(n, inner), inner, chain, re).map((e) =>
         typeof e === 'object' && e.n ? { ...e, z: [...new Set([...(e.z || []), x.scope(env.vf)])] } : e,
       );
       if (n.events) {
         out = events(out, n, env);
       }
     } else {
-      out = [leaf(n, tag, a, cls, css, bind, chain, own, inner, env)];
+      out = [leaf(n, tag, a, cls, css, bind, chain, own, inner, env, re)];
     }
-    return show ? mark(out, branch({}, show.t, show.on, n.loc.start.line, env)) : out;
+    return show ? mark(out, branch({}, show.t, show.on, n.loc.start.line, env, show.test)) : out;
   }
 
   function events(l, n, env) {
@@ -609,7 +627,7 @@ export function expander(cx, x) {
   }
 
   /** HTML の要素と、ライブラリーの部品。 */
-  function leaf(n, tag, a, cls, css, bind, chain, own, inner, env) {
+  function leaf(n, tag, a, cls, css, bind, chain, own, inner, env, re) {
     const lib = !HTML.test(tag);
     const o = { n: tag, l: n.loc.start.line, f: x.fileNo(env.vf), z: [x.scope(env.vf)] };
     if (env.outer && env.extra) {
@@ -624,10 +642,15 @@ export function expander(cx, x) {
     if (css) {
       o.s = css;
     }
+    const kind = lib ? kebab(tag) : '';
+    const tabs = TABS.test(kind) || PANES.test(kind);
+    if (tabs) {
+      inner.tabs = tabSlot(a, re, env);
+    }
     const txt = a.get('$text');
     a.delete('$text');
     const at0 = {};
-    const closed = lib && OVERLAY.test(kebab(tag));
+    const closed = OVERLAY.test(kind);
     for (const [k, v] of a) {
       // 開閉の状態が実行時に決まる場合は、最初は閉じて表示する
       const p = closed && /^(model-?value|visible)$/i.test(k) && !truth(v).sure ? false : pack(v);
@@ -669,7 +692,43 @@ export function expander(cx, x) {
         o.k = k;
       }
     }
+    if (tabs) {
+      putTabs(x, o, kind, inner.tabs, kebab);
+    } else {
+      setter(o, n, env);
+    }
     return o;
+  }
+
+  /** タブの部品で選択した値を保持する変数。指定がない部品（中身の一覧など）では、囲んでいる部品の変数を使用する。 */
+  function tabSlot(a, re, env) {
+    const k = [...re.keys()].find((q) => MODEL.test(q));
+    const s = k && slotAt(re.get(k));
+    return s || (k ? null : env.tabs) || fixedSlot(x, plain([...a].find(([q]) => MODEL.test(camel(q)))?.[1]));
+  }
+  /** 式が表す変数。部品の v-model・props の場合は、外側の部品で指定した変数をたどる。 */
+  function slotAt({ exp, env, e: e0 }) {
+    const e = e0 || at(env.vf).e.get(exp?.gs);
+    if (!e) {
+      return null;
+    }
+    const up =
+      ts.isIdentifier(e) || /^(\$?props)\.\w+$/.test(e.getText()) ? env.inst?.props.re?.get(rootModel(e, env)) : null;
+    return (up && slotAt(up)) || x.slotOf(e, env.f);
+  }
+  /** クリックで固定の値を設定する要素（@click="tab = 'list'" など）を、タブと同じように扱う。 */
+  function setter(o, n, env) {
+    for (const i of n.events || []) {
+      if (!/^click/.test(sfc.get(env.vf).events[i].name)) {
+        continue;
+      }
+      const r = setterOf(at(env.vf).ev.get(i), (e) => x.ev(e, env.f));
+      const s = r && slotAt({ exp: null, env, e: r.to });
+      if (s && !o.tg) {
+        o.tg = [];
+        join(x, s, o, r.v, 0);
+      }
+    }
   }
 
   /** ライブラリーの部品に渡したスロット。表の部品は、見出しと見本の1行に展開する。 */
