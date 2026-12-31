@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { SK } from '../common.js';
 import { assignIndex } from './assigns.js';
 import { arrayCall, elemOf, objectCall, stringCall } from './builtins.js';
-import { vueCall } from './vue-calls.js';
+import { display, vueCall } from './vue-calls.js';
 import {
   Fn,
   Lazy,
@@ -15,6 +15,7 @@ import {
   concat,
   fromApi,
   isEmpty,
+  isLate,
   originsOf,
   other,
   plain,
@@ -33,11 +34,14 @@ export class Frame {
 }
 
 const RESERVED = { undefined, NaN, Infinity };
+/** ブラウザーが値を設定する、window の項目。そのほかの項目は、アプリが設定するまで値がない。 */
+const WINDOW =
+  /^(location|navigator|document|screen|history|localStorage|sessionStorage|crypto|performance|matchMedia|(inner|outer)(Width|Height)|(scroll|page)[XY]|devicePixelRatio|origin|name|parent|top|opener|visualViewport|Intl|Date|Math|JSON)$/;
 
 export function evaluator(cx) {
   const { ck, isFn, symAt, fnId, callsTo } = cx;
   const assigns = assignIndex(symAt);
-  const x = { cx, ev, prop, call, declValue, loaded, apiAt: cx.apiAt, steps: 0, depth: 0, touched: 0 };
+  const x = { cx, ev, prop, call, declValue, loaded, apiAt: cx.apiAt, steps: 0, depth: 0, touched: 0, hit: 0 };
   const modules = new Map();
 
   /** 変数を宣言している関数・ファイルの frame。 */
@@ -158,6 +162,108 @@ export function evaluator(cx) {
     }
     x.depth--;
     return hit ?? (pushed.length && (!v0 || Array.isArray(v0)) ? pushed : v0);
+  }
+
+  /**
+   * 初期値が false の変数を、画面を開いたときの処理（onMounted、immediate を指定した watch など）で true にするか。
+   * false に戻す処理がある変数（読み込み中の表示など）は、対象にしない。
+   */
+  function raised(rx) {
+    for (const { decl, f } of rx) {
+      if (typeof decl === 'string') {
+        continue;
+      }
+      const l = assigns(decl.getSourceFile()).get(decl) || [];
+      if (l.length && l.every((a) => a.rhs.kind === SK.TrueKeyword && !a.path.length)) {
+        if (l.some((a) => atStart(a.rhs, f))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  /** 画面を開いたときに実行する処理か。if の条件も評価する。 */
+  function atStart(n, f) {
+    for (let c = n, p = n.parent; p; c = p, p = p.parent) {
+      if (ts.isIfStatement(p) && c !== p.expression) {
+        const r = truth(ev(p.expression, f));
+        if (r.v !== (c === p.thenStatement)) {
+          return false;
+        }
+      } else if (isFn(p)) {
+        const call = p.parent;
+        const name = ts.isCallExpression(call) && call.arguments.includes(p) ? call.expression.getText() : '';
+        return (
+          /^(onMounted|onBeforeMount|onActivated|watchEffect)$/.test(name) ||
+          (name === 'watch' && /\bimmediate:\s*true\b/.test(call.arguments[2]?.getText() || ''))
+        );
+      } else if (!ts.isBinaryExpression(p) && !ts.isExpressionStatement(p) && !ts.isBlock(p)) {
+        return ts.isSourceFile(p);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * v-model などの対象の変数。一時的に別の値を設定できるように、{ id, key, get, set } を返す。
+   * set は、元の値に戻す関数を返す。変数を特定できない場合は null。
+   * all は、値を参照した回数（x.hit）を数えられないことを表す。
+   */
+  function slotOf(n, f) {
+    while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n))) {
+      n = n.expression;
+    }
+    if (!n) {
+      return null;
+    }
+    const inMap = (id, m, key, get) => ({
+      id,
+      key,
+      all: 1,
+      get,
+      set: (v) => {
+        const had = m.has(key);
+        const old = m.get(key);
+        m.set(key, typeof key === 'string' ? v : { v, t: 1 });
+        return () => (had ? m.set(key, old) : m.delete(key));
+      },
+    });
+    const ofRef = (r) => ({
+      id: r,
+      key: '',
+      get: () => plainRef(r),
+      set: (v) => {
+        const old = r.get;
+        r.get = () => {
+          x.hit++;
+          return v;
+        };
+        return () => (r.get = old);
+      },
+    });
+    if (ts.isIdentifier(n)) {
+      const v = ev(n, f);
+      const d = symAt(n)?.valueDeclaration;
+      if (v instanceof Ref) {
+        return ofRef(v);
+      }
+      return d && ts.isPropertyAssignment(d) && isInData(d)
+        ? inMap(d, owner(d, f).memo, d, () => plainRef(ev(n, f)))
+        : null;
+    }
+    if (!ts.isPropertyAccessExpression(n)) {
+      return null;
+    }
+    const b = ev(n.expression, f);
+    if (b instanceof Ref && n.name.text === 'value') {
+      return ofRef(b);
+    }
+    const o = plainRef(b);
+    const r = o instanceof Obj ? o.m.get(n.name.text) : null;
+    if (r instanceof Ref) {
+      return ofRef(r);
+    }
+    return o instanceof Obj ? inMap(o, o.m, n.name.text, () => plainRef(ev(n, f))) : null;
   }
 
   /** push で追加する値。固定の一覧の繰り返しの中では、要素ごとに求める。 */
@@ -401,6 +507,9 @@ export function evaluator(cx) {
     if ([a, b].some((v) => v instanceof Unk || v instanceof Mix || v instanceof Maybe)) {
       return new Maybe(false, [...originsOf(a), ...originsOf(b)]);
     }
+    if ([a, b].some(isLate)) {
+      return new Maybe((a ?? null) === (b ?? null), [...originsOf(a), ...originsOf(b)]);
+    }
     return (a ?? null) === (b ?? null);
   }
 
@@ -467,7 +576,7 @@ export function evaluator(cx) {
       case SK.PropertyAccessExpression:
         return access(n, f);
       case SK.ElementAccessExpression:
-        return element(ev(n.expression, f), plainRef(ev(n.argumentExpression, f)));
+        return isGlobal(n.expression) ? undefined : element(ev(n.expression, f), plainRef(ev(n.argumentExpression, f)));
       case SK.ConditionalExpression: {
         const c = truth(ev(n.condition, f));
         return ev(c.v ? n.whenTrue : n.whenFalse, f);
@@ -520,6 +629,9 @@ export function evaluator(cx) {
       }
       if (n.text === '$route') {
         return x.route;
+      }
+      if (n.text === '$vuetify') {
+        return new Obj([['display', display()]]);
       }
       if (n.text === '$props') {
         return inst.props;
@@ -574,12 +686,23 @@ export function evaluator(cx) {
       const d = symAt(n.name)?.valueDeclaration;
       return d ? declValue(d, f) : other(n.getText());
     }
+    if (isGlobal(n.expression) && !WINDOW.test(n.name.text)) {
+      return undefined;
+    }
     const v = ev(n.expression, f);
     const r = prop(v, n.name.text);
     if (r === undefined && v instanceof Obj && v.rest) {
       return prop(v.rest, n.name.text);
     }
     return r;
+  }
+
+  /** window・globalThis を表す式か。 */
+  function isGlobal(n) {
+    while (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n)) {
+      n = n.expression;
+    }
+    return ts.isIdentifier(n) && /^(globalThis|window)$/.test(n.text);
   }
 
   function element(v, k) {
@@ -597,6 +720,9 @@ export function evaluator(cx) {
 
   function binary(n, f) {
     const op = n.operatorToken.kind;
+    if (op === SK.EqualsToken) {
+      return ev(n.right, f);
+    }
     const a = plainRef(ev(n.left, f));
     if (op === SK.AmpersandAmpersandToken || op === SK.BarBarToken) {
       const c = truth(a);
@@ -611,7 +737,7 @@ export function evaluator(cx) {
       const r = truth(b);
       return r.sure && typeof b === 'boolean' ? new Maybe(r.v, originsOf(a)) : b;
     }
-    if (op === SK.QuestionQuestionToken) {
+    if (op === SK.QuestionQuestionToken || op === SK.QuestionQuestionEqualsToken) {
       return a === null || a === undefined ? ev(n.right, f) : a;
     }
     const b = plainRef(ev(n.right, f));
@@ -746,6 +872,6 @@ export function evaluator(cx) {
     return v instanceof Unk ? v : other(n.getText());
   }
 
-  Object.assign(x, { ck, truth, equals, plainRef, owner, optionMember });
+  Object.assign(x, { ck, truth, equals, plainRef, owner, optionMember, raised, slotOf });
   return x;
 }

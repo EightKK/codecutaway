@@ -48,7 +48,10 @@ function tint(e, c, d) {
     e.style.setProperty('--cv', `var(--v-theme-${c})`);
     e.style.setProperty('--co', `var(--v-theme-on-${c}, var(--v-theme-on-surface))`);
   } else if (typeof c === 'string' && /^#[\da-f]{6}$/i.test(c)) {
-    e.style.setProperty('--cv', [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).join(' '));
+    const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+    e.style.setProperty('--cv', v.join(' '));
+    // 文字の色は、背景の明るさから決める
+    e.style.setProperty('--co', v[0] * 299 + v[1] * 587 + v[2] * 114 > 150000 ? '31 38 46' : '255 255 255');
   }
   return e;
 }
@@ -169,7 +172,12 @@ function field(n, a, d, base) {
     if (area) {
       i.rows = +a.rows || 3;
     }
-    i.placeholder = d.str(a.placeholder);
+    // 未入力の場合は、項目名を枠の中に表示する（入力例は、選択するまで表示されない）
+    if (a.label && !on(a.persistentPlaceholder) && !/^(date|time|datetime-local|month|week|file|color)$/.test(a.type)) {
+      f.classList.add('v-field--empty');
+    } else {
+      i.placeholder = d.str(a.placeholder);
+    }
     box.append(i);
   }
   w.append(box);
@@ -323,6 +331,38 @@ function overlay(n, a, d, base) {
   return d.group([...act, e]);
 }
 
+/** 画面の側面のメニュー。一時的に開くものは、ダイアログと同じように扱う。 */
+function drawer(n, a, d) {
+  const right = /^(right|end)$/.test(a.location) || on(a.right);
+  if ((on(a.temporary) || (right && a.modelValue === false)) && !d.isOpen(n, a)) {
+    return d.group([]);
+  }
+  const e = d.el('div', `v-navigation-drawer${right ? ' v-navigation-drawer--right' : ''}`, d.nodes(n.sl?.prepend));
+  e.append(...d.kids(n), ...d.nodes(n.sl?.append));
+  return tint(e, a.color, d);
+}
+/** 画面全体。側面のメニューと本文を横に並べる。メニューより前にある上部のバーは、全体の幅で表示する。 */
+function application(n, a, d) {
+  const e = d.el('div', 'v-application');
+  const l = [...d.kids(n), ...d.slots(n)];
+  const side = (x) => x.classList?.contains('v-navigation-drawer');
+  const right = (x) => x.classList.contains('v-navigation-drawer--right');
+  const first = l.findIndex(side);
+  if (first < 0) {
+    e.append(...l);
+    return e;
+  }
+  const isBar = (x) => /(^|\s)v-(app-bar|toolbar|system-bar)(\s|$)/.test(x.className || '');
+  const top = l.slice(0, first).filter(isBar);
+  const rest = l.filter((x) => !side(x) && !top.includes(x));
+  const body = d.el('div', 'cc-app-body');
+  const main = d.el('div', 'cc-app-main', rest);
+  const sides = l.filter(side);
+  body.append(...sides.filter((x) => !right(x)), main, ...sides.filter(right));
+  e.append(...top, body);
+  return e;
+}
+
 function listItem(n, a, d) {
   const e = d.el('div', 'v-list-item');
   if (a.prependIcon) {
@@ -361,7 +401,8 @@ function tabs(n, a, d) {
   const e = d.el('div', `v-tabs v-tabs--density-${a.density || 'default'}`, d.kids(n));
   const v = a.modelValue;
   const l = [...e.querySelectorAll('.v-tab')];
-  const sel = l.find((t) => t.__cc?.a?.value !== undefined && t.__cc.a.value === v) || l[0];
+  const sel =
+    l.find((t) => d.isTab(t.__cc)) || l.find((t) => t.__cc?.a?.value !== undefined && t.__cc.a.value === v) || l[0];
   sel?.classList.add('v-tab--selected');
   if (sel && a.color) {
     tint(sel, a.color, d);
@@ -422,7 +463,13 @@ const TYPES = [
   ],
   [/^skeleton/, NONE],
   [/^form-item$|^form-group$|^form-field$/, formItem],
-  [/^app$|^layout$/, (n, a, d) => d.el('div', 'v-application', d.kids(n), d.slots(n))],
+  [/^app$|^layout$/, application],
+  [/^navigation-drawer$/, drawer],
+  [
+    /^(app-bar|toolbar|header|footer|system-bar)$/,
+    (n, a, d, b) => tint(d.el('div', `v-${b}`, d.kids(n), d.slots(n)), a.color, d),
+  ],
+  [/^app-bar-nav-icon$/, (n, a, d) => button({ ...n, k: [] }, { variant: 'text', icon: 'mdi-menu', ...a }, d, 'btn')],
   [/^img$|^image$/, (n, a, d) => d.image(a.alt)],
   [/^expansion-panel$|^accordion-tab$|^collapse-item$/, panel],
   [/^pagination$|^paginator$/, pages],

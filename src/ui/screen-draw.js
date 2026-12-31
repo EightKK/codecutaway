@@ -1,7 +1,7 @@
 // 画面の再現。解析した要素の木から、別の文書（iframe）の中に画面を作る。
-import { originInfo, shown, textOf, tidy } from './screen-data.js';
+import { hasLink, originInfo, shown, textOf, tidy } from './screen-data.js';
 import { libElement } from './screen-lib.js';
-import { addStyle, themeOf, utility } from './screen-style.js';
+import { addStyle, responsive, themeOf, utility } from './screen-style.js';
 import { G } from './model.js';
 import base from './screen.css';
 import gwt from './screen-gwt.css';
@@ -20,7 +20,7 @@ const dash = (k) => k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 const safeCss = (s) => String(s).replace(/url\([^)]*\)/gi, 'none');
 
 /**
- * 画面を描画する。st.state は切り替えた条件、st.open は開いているダイアログ、st.mark は取得元のある値の強調。
+ * 画面を描画する。st.state は切り替えた条件、st.tab は選択したタブ、st.open は開いているダイアログ、st.mark は取得元のある値の強調。
  * ダイアログなどの一覧 { key, t, on } を返す。
  */
 export function drawScreen(doc, sc, st) {
@@ -115,6 +115,8 @@ export function drawScreen(doc, sc, st) {
       e.append(...l);
       return e;
     },
+    /** 選択しているタブか。 */
+    isTab: (n) => !!n?.tg?.length && (st.tab.get(n.tg[0]) ?? sc.t[n.tg[0]].d) === n.tg[1],
     isOpen: (n, a) => {
       const key = `${n.f}:${n.l}`;
       const def = a.modelValue === true || a.visible === true;
@@ -194,11 +196,17 @@ export function drawScreen(doc, sc, st) {
     if (n.a?.id && typeof n.a.id === 'string') {
       e.id = n.a.id;
     }
-    if (n.i || n.v) {
+    if (n.i || n.v || hasLink(n)) {
       e.classList.add('cc-hit');
     }
     if (n.sw) {
       e.classList.add('cc-sw');
+    }
+    if (n.tg?.length) {
+      e.classList.add('cc-sw');
+      if (d.isTab(n) && !e.classList.contains('v-tab')) {
+        e.classList.add('cc-tab');
+      }
     }
   }
 
@@ -304,12 +312,17 @@ export function drawScreen(doc, sc, st) {
   // プロジェクトのスタイルが同じ名前のクラスを定義している場合は、そのスタイルを優先する
   const own0 = [...screens.css.map((c) => c.t), ...screens.styles.flatMap((s) => s.l.map((x) => x.text))].join('\n');
   const defined = (c) => new RegExp(`\\.${c.replace(/[^\w-]/g, '\\$&')}(?![\\w-])`).test(own0);
-  const util = (sc.web ? [] : [...used].filter((c) => !defined(c)))
-    .map((c) => [c, utility(c, theme.names)])
-    .filter(([, v]) => v);
+  const names = sc.web ? [] : [...used].filter((c) => !defined(c));
+  const rule = (c, v) => (v ? `.${CSS.escape(c)}{${v.replace(/(?=;|$)/g, ' !important')}}` : '');
+  const wide = names
+    .map((c) => [c, responsive(c)])
+    .filter(([, v]) => v)
+    .sort((a, b) => a[1].min - b[1].min);
   addStyle(
     doc,
-    `@layer util{${util.map(([c, v]) => `.${CSS.escape(c)}{${v.replace(/(?=;|$)/g, ' !important')}}`).join('')}}`,
+    `@layer util{${names.map((c) => rule(c, utility(c, theme.names))).join('')}${wide
+      .map(([c, v]) => `@media (min-width:${v.min}px){${rule(c, v.css)}}`)
+      .join('')}}`,
   );
   const page = new Set(sc.css || []);
   const own = new Set(Object.values(G.r.screens.list).flatMap((x) => x.css || []));
@@ -326,5 +339,39 @@ export function drawScreen(doc, sc, st) {
       }
     }
   }
+  panes(doc, st);
   return [...overlays.values()];
+}
+
+/** Bootstrap のタブ（data-toggle="tab"）。見出しの href・data-target で指定した要素だけを表示する。 */
+export const paneOf = (e) => {
+  const s = e.getAttribute('data-bs-target') || e.getAttribute('data-target') || e.__cc?.a?.href || '';
+  return typeof s === 'string' && /^#[\w-]+$/.test(s) ? s.slice(1) : '';
+};
+export const PANE_HEAD = '[data-toggle=tab],[data-toggle=pill],[data-bs-toggle=tab],[data-bs-toggle=pill]';
+function panes(doc, st) {
+  const groups = new Map();
+  for (const e of doc.querySelectorAll(PANE_HEAD)) {
+    const p = doc.getElementById(paneOf(e));
+    if (p) {
+      const k = p.parentElement;
+      (groups.get(k) || groups.set(k, []).get(k)).push([e, p]);
+    }
+  }
+  for (const l of groups.values()) {
+    const cur =
+      l.find(([, p]) => st.pane.has(p.id)) ||
+      l.find(([e, p]) => p.classList.contains('active') || e.classList.contains('active')) ||
+      l[0];
+    for (const x of l) {
+      const [e, p] = x;
+      const on = x === cur;
+      e.classList.add('cc-sw');
+      for (const y of [e, e.closest('li'), p]) {
+        y?.classList.toggle('active', on);
+      }
+      p.style.display = on ? 'block' : 'none';
+      p.style.opacity = '1';
+    }
+  }
 }

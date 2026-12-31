@@ -469,7 +469,7 @@ export function genVue(text, path) {
         binds[an] = gs;
       }
       if (p.name === 'bind' && an === 'to') {
-        g.tos.push({ gs, line: p.loc.start.line });
+        g.tos.push({ gs, line: p.loc.start.line, el: line });
       }
       if (p.name === 'bind' && an === 'title' && !g[els] && ttl) {
         g[els] = { gs };

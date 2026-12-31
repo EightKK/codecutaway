@@ -99,6 +99,12 @@ describe('JSP の画面', () => {
       '   td',
       '    ＜stocks.quantity＞',
     ]);
+    // 画面ごとの部分を、共通の部分と区別する
+    const own = elements(screen(r, 'stock.jsp')).filter((n) => n.pg);
+    assert.deepEqual(
+      own.map((n) => n.n),
+      ['table'],
+    );
   });
 
   it('SiteMesh の共通の表示とフレームを反映する', async () => {

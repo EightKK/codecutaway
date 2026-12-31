@@ -8,20 +8,26 @@ import { go } from './navigate.js';
 import { save } from './save.js';
 import {
   chainKey,
-  condTexts,
   colName,
+  condTexts,
+  hasLink,
   innerText,
   itemsOf,
   kindOf,
+  movesOf,
   optionsOf,
   originInfo,
   originsIn,
+  pageMoves,
   screenOf,
+  selectTab,
+  tabMoves,
+  tabsFor,
   targetOf,
   textOf,
   toggle,
 } from './screen-data.js';
-import { drawScreen } from './screen-draw.js';
+import { PANE_HEAD, drawScreen, paneOf } from './screen-draw.js';
 import { colLbl, condsOf, opNm, whereOf } from './updates.js';
 
 const SIZES = [
@@ -44,14 +50,23 @@ function pageFor(cur) {
   return own?.id || [...closure([cur.id], -1).keys()].find((i) => screenOf(i)) || null;
 }
 
+/** 切り替えた表示。state は条件、tab はタブ、pane は id で指定するタブ、open はダイアログ。 */
+const fresh = () => ({ state: new Map(), tab: new Map(), pane: new Set(), open: new Map() });
+
 export function screenTab(bodyEl, cur, focus) {
   const q = (S.scr ??= { f: '', size: 0, mark: true, v: 'fig', id: null });
   const id = pageFor(cur) || q.id;
   if (id !== q.id) {
-    Object.assign(q, { id, sel: null, state: new Map(), open: new Map(), y: 0 });
+    Object.assign(q, { id, sel: null, up: null, y: 0, ...fresh() });
   }
-  q.state ??= new Map();
-  q.open ??= new Map();
+  if (!q.state) {
+    Object.assign(q, fresh());
+  }
+  // 移動元の画面で選択したタブを表示する
+  if (q.want?.id === id) {
+    tabsFor(id, q.want.q).forEach((t) => selectTab(screenOf(id), [t.g, t.i], q));
+  }
+  q.want = null;
   const side = h('div', { cls: 'side' });
   const cen = h('div', { cls: 'center' });
   const det = h('div', { cls: 'detail' });
@@ -245,8 +260,23 @@ function figure(cx) {
       // タブ・メニューの見出しは、選択した内容の表示に切り替える
       const sw = e.target.nodeType === 1 && e.target.closest('.cc-sw');
       if (sw) {
-        toggle(sc, sw.__cc.sw, q.state);
-        q.sel = x?.__cc || null;
+        const n = sw.__cc;
+        if (n.sw) {
+          toggle(sc, n.sw, q.state);
+        } else if (n.tg?.length) {
+          // タブごとに画面が分かれている場合は、移動先だけを表示する
+          if (sc.t[n.tg[0]].s[n.tg[1]].length || !linkAround(sc, sw)) {
+            selectTab(sc, n.tg, q);
+          }
+        } else {
+          const id = paneOf(sw);
+          const group = [...doc.querySelectorAll(PANE_HEAD)].map(paneOf);
+          const box = doc.getElementById(id).parentElement;
+          group.filter((i) => doc.getElementById(i)?.parentElement === box).forEach((i) => q.pane.delete(i));
+          q.pane.add(id);
+        }
+        q.sel = x?.__cc || (n.tg?.length ? n : null);
+        q.up = linkAround(sc, x || sw);
         cen.replaceChildren();
         center(cx);
         detail(cx);
@@ -260,9 +290,19 @@ function figure(cx) {
 
 function select(cx, n, el) {
   cx.q.sel = n;
+  cx.q.up = linkAround(cx.sc, el);
   cx.selEl = el || null;
   mark(cx);
   detail(cx);
+}
+/** 選択した要素を囲む、リンクまたは画面を移動する操作。 */
+function linkAround(sc, el) {
+  for (let e = el; e; e = e.parentElement) {
+    if (e.__cc && movesOf(sc, e.__cc).length) {
+      return e.__cc;
+    }
+  }
+  return null;
 }
 /** 選択した項目の位置を表示する。 */
 function mark(cx) {
@@ -305,8 +345,31 @@ function detail(cx) {
     } else if (!n.n) {
       l.push(valueInfo(cx, n));
     }
+    if (n.n && !n.i && (hasLink(n) || n.tg?.length)) {
+      const t = innerText(sc, n.k, q.state) || textOf(sc, n.a?.text ?? n.a?.title ?? n.a?.ariaLabel ?? n.a?.label);
+      l.push(
+        h('h2', null, h('span', { cls: 'kd', style: '--c:var(--k-page)' }, n.tg?.length ? 'タブ' : 'リンク'), ' ', t),
+      );
+      if (n.tg?.length && !sc.t[n.tg[0]].s[n.tg[1]].length && !q.up) {
+        l.push(
+          h(
+            'p',
+            { cls: 'sub' },
+            'このタブで変わる内容を特定できません。「条件によって変わる表示」で切り替えてください。',
+          ),
+        );
+      }
+    }
     if (n.v?.length) {
       l.push(eventInfo(n));
+    }
+    const own = movesOf(sc, n);
+    const around = q.up && q.up !== n && !own.length ? movesOf(sc, q.up) : [];
+    const mv = moveRows([...own, ...(n.tg?.length ? tabMoves(sc, n.tg, around) : around)]);
+    if (mv.length) {
+      l.push(h('h3', null, countOf(mv)), moveList(cx, mv));
+    } else if (hasLink(n)) {
+      l.push(h('p', { cls: 'sub' }, '移動先の画面を特定できません。'));
     }
     if (n.i || n.n) {
       l.push(h('dl', null, row('ソース', place(cx, n))));
@@ -336,8 +399,68 @@ function detail(cx) {
       h('p', { cls: 'sub' }, '画面の項目・値・ボタンを選択すると、登録先のカラムや、値の取得元を表示します。'),
     );
   }
+  if (!n && pageMoves(sc).length) {
+    const l = moveRows(pageMoves(sc));
+    b.append(
+      h(
+        'details',
+        { cls: 'ug', open: q.mvs, ontoggle: (e) => (q.mvs = e.target.open) },
+        h('summary', null, countOf(l)),
+        moveList(cx, l),
+      ),
+    );
+  }
   b.append(...states(cx));
   det.replaceChildren(b);
+}
+
+/** 移動先の画面の名称。タブが分かる場合は、タブの名称も付ける。 */
+function moveText({ id, q }) {
+  const p = G.N.get(id);
+  const t = [...new Set(tabsFor(id, q).map((x) => x.t))].filter(Boolean);
+  return [(screenOf(id).gw && jp(p)) || title(p), t.length ? `タブ：${t.join(' ＞ ')}` : '', p.route || p.f];
+}
+/** 移動先の画面の一覧。画面とタブが同じ移動先は、1件にまとめる。 */
+function moveRows(l) {
+  const rows = new Map();
+  for (const m of l) {
+    const [t, tab, at] = moveText(m);
+    const k = `${m.id}\n${tab}`;
+    if (!rows.has(k)) {
+      rows.set(k, { m, t, sub: [tab, at].filter(Boolean).join('　') });
+    }
+  }
+  return [...rows.values()];
+}
+const countOf = (rows) => (rows.length > 1 ? `移動先の画面（${num(rows.length)} 件）` : '移動先の画面');
+/** 移動先の画面を選択する一覧。選択すると、移動先の画面イメージを表示する。 */
+function moveList(cx, rows) {
+  const LIM = 40;
+  const open = (m) => {
+    if (m.id === cx.id) {
+      tabsFor(m.id, m.q).forEach((t) => selectTab(cx.sc, [t.g, t.i], cx.q));
+      cx.cen.replaceChildren();
+      center(cx);
+      detail(cx);
+    } else {
+      cx.q.want = m;
+      cx.focus(m.id);
+    }
+  };
+  return h(
+    'div',
+    null,
+    h(
+      'ul',
+      { cls: 'xl' },
+      rows
+        .slice(0, LIM)
+        .map((r) =>
+          h('li', null, h('button', { cls: 'lnk', onclick: () => open(r.m) }, r.t), h('div', { cls: 'sub' }, r.sub)),
+        ),
+    ),
+    rows.length > LIM ? h('p', { cls: 'sub' }, `先頭の ${LIM} 件を表示しています。`) : null,
+  );
 }
 
 /** 入力欄の情報。 */
@@ -624,13 +747,13 @@ function states(cx) {
           }),
         ),
         group.length > LIM ? h('p', { cls: 'sub' }, `先頭の ${LIM} 件を表示しています。`) : null,
-        q.state.size
+        q.state.size || q.tab.size || q.pane.size
           ? h(
               'button',
               {
                 cls: 'btn',
                 onclick: () => {
-                  q.state.clear();
+                  Object.assign(q, fresh());
                   redraw();
                 },
               },
@@ -644,7 +767,7 @@ function states(cx) {
 }
 
 // ---------- 項目一覧 ----------
-const NAMES = { in: '入力', out: '表示', ev: '操作' };
+const NAMES = { in: '入力', out: '表示', ev: '操作', nv: 'リンク' };
 /** 項目一覧の1行。 */
 function flat(cx, x) {
   const { sc, id } = cx;
@@ -688,6 +811,14 @@ function flat(cx, x) {
       ),
     ],
     api: [...new Set(apis)],
+    move: [
+      ...new Set(
+        movesOf(sc, n).map((m) => {
+          const [t, tab, at] = moveText(m);
+          return `${t}（${[at, tab].filter(Boolean).join('、')}）`;
+        }),
+      ),
+    ],
     cond: condTexts(sc, x.w),
     at: n.f === undefined ? '' : `${G.r.screens.files[n.f]}:${n.l}`,
   };
@@ -702,6 +833,7 @@ const HEAD = [
   '選択肢',
   '登録・更新するカラム',
   'API',
+  '移動先の画面',
   '表示の条件',
   'ソース',
 ];
@@ -741,6 +873,7 @@ function table(cx) {
             h('td', null, f.opt.slice(0, 8).join('、')),
             h('td', null, lines(f.to)),
             h('td', null, lines(f.api)),
+            h('td', null, lines(f.move)),
             h('td', null, lines(f.cond)),
             h('td', { cls: 'sub' }, f.at.split('/').pop()),
           );

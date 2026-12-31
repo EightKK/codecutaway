@@ -275,6 +275,19 @@
     background: rgb(var(--v-theme-surface));
     opacity: 1;
   }
+  .v-field.v-field--empty .v-field-label {
+    top: 50%;
+    left: 0;
+    padding: 0;
+    background: none;
+    font-size: 1rem;
+    opacity: 0.6;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .v-textarea .v-field--empty .v-field-label {
+    top: 20px;
+  }
   .v-field__outline {
     position: absolute;
     inset: 0;
@@ -574,13 +587,34 @@
   .v-toolbar-title {
     font-size: 1.25rem;
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .v-navigation-drawer {
-    float: left;
+    flex: 0 0 auto;
     width: 256px;
     min-height: 100vh;
-    background: rgb(var(--v-theme-surface));
+    background: rgb(var(--cv, var(--v-theme-surface)));
+    color: rgb(var(--co, var(--v-theme-on-surface)));
     border-right: 1px solid rgb(var(--v-theme-on-surface) / 14%);
+  }
+  .cc-app-body {
+    display: flex;
+    flex: 1 0 auto;
+  }
+  .cc-app-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :is(.v-app-bar, .v-toolbar) .v-btn--variant-elevated {
+    box-shadow: none;
+  }
+  .v-navigation-drawer .v-list {
+    background: none;
   }
   .v-main {
     flex: 1 0 auto;

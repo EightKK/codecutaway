@@ -2,6 +2,7 @@
 import ts from 'typescript';
 import { Frame, evaluator } from './evaluate.js';
 import { expander } from './expand.js';
+import { tabStates } from './tabs.js';
 import { Obj, Unk, plain } from './values.js';
 
 /** 1画面の要素の数と、評価する式の数の上限。 */
@@ -66,7 +67,7 @@ function screenOf(cx, x, ex, n) {
   const meta = pageMeta(cx, x, vf);
   const os = [];
   const ids = new Map();
-  Object.assign(x, { chains: [], steps: 0, depth: 0, count: 0, over: false, route: routeOf(n, meta) });
+  Object.assign(x, { chains: [], groups: [], steps: 0, depth: 0, count: 0, over: false, route: routeOf(n, meta) });
   x.origins = (l) => {
     const o = l
       .filter(
@@ -104,8 +105,16 @@ function screenOf(cx, x, ex, n) {
   }
   const html = app ? htmlAttrs(cx, x, app) : {};
   // すべての分岐が表示されない場合は、入力欄のある分岐を表示する
-  const w = x.chains.map(({ or, ...g }) => (g.d < 0 && or !== undefined ? { ...g, d: or } : g));
-  return { k, o: os, w, ...(Object.keys(html).length ? { html } : {}), ...(x.over ? { over: 1 } : {}) };
+  const t = tabStates(x);
+  const w = x.chains.map(({ or, t: _, ...g }) => (g.d < 0 && or !== undefined ? { ...g, d: or } : g));
+  return {
+    k,
+    o: os,
+    w,
+    ...(t.length ? { t } : {}),
+    ...(Object.keys(html).length ? { html } : {}),
+    ...(x.over ? { over: 1 } : {}),
+  };
 }
 
 function routeOf(n, meta) {

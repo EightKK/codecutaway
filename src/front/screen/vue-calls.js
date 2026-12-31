@@ -5,6 +5,38 @@ import { Fn, Lazy, Maybe, Mix, Obj, Ref, Unk, concat, isEmpty, originsOf, other,
 const NONE = { v: undefined };
 const noop = () => new Fn(null, null, () => undefined);
 
+/** useRouter の戻り値。resolve は、移動先の指定を { path, query, hash } に変換する。 */
+function router(x) {
+  const resolve = ([to]) => {
+    const v = x.plainRef(to);
+    if (v instanceof Obj) {
+      return new Obj([
+        ['path', v.get('path')],
+        ['query', v.get('query') ?? new Obj()],
+        ['hash', v.get('hash') ?? ''],
+      ]);
+    }
+    if (typeof v !== 'string') {
+      return new Obj([
+        ['path', v],
+        ['query', new Obj()],
+        ['hash', ''],
+      ]);
+    }
+    const [, path, q, hash] = /^([^?#]*)\??([^#]*)(.*)$/.exec(v);
+    return new Obj([
+      ['path', path],
+      ['query', new Obj([...new URLSearchParams(q)])],
+      ['hash', hash],
+    ]);
+  };
+  return new Obj([
+    ...['push', 'replace', 'back', 'go', 'forward'].map((k) => [k, noop()]),
+    ['resolve', new Fn(null, null, resolve)],
+    ['currentRoute', new Ref(() => x.route)],
+  ]);
+}
+
 /** Vue などの関数の場合は { v } を返す。該当しない場合は null。 */
 export function vueCall(x, n, f) {
   if (!ts.isIdentifier(n.expression)) {
@@ -37,18 +69,33 @@ export function vueCall(x, n, f) {
         v = x.prop(v, 'get');
       }
       let memo;
-      return {
-        v: new Ref(() => {
-          if (!memo) {
-            memo = { v: undefined, t: 0 };
-            const t0 = x.touched;
-            memo.v = x.plainRef(call(v, []));
-            memo.t = x.touched > t0 ? 1 : 0;
-          }
-          x.touched += memo.t;
-          return memo.v;
-        }),
+      const run = (m) => {
+        const t0 = x.touched;
+        const h0 = x.hit;
+        m.v = x.plainRef(call(v, []));
+        m.t = x.touched > t0 ? 1 : 0;
+        m.h = x.hit - h0;
+        return m;
       };
+      const r = new Ref(() => {
+        if (!memo) {
+          run((memo = { v: undefined, t: 0 }));
+        }
+        x.touched += memo.t;
+        // 別のタブを選択した場合の表示を求めている間は、状態によって変わる値を求め直す
+        if (x.alt && memo.t) {
+          let m = x.alt.get(r);
+          if (m) {
+            x.hit += m.h;
+          } else {
+            x.alt.set(r, (m = { v: undefined, t: 0, h: 0 }));
+            run(m);
+          }
+          return m.v;
+        }
+        return memo.v;
+      });
+      return { v: r };
     }
     case 'reactive':
     case 'shallowReactive': {
@@ -85,13 +132,16 @@ export function vueCall(x, n, f) {
       return { v: new Ref(() => inst?.props.get(k)) };
     }
     case 'defineEmits':
-    case 'useRouter':
       return { v: noop() };
+    case 'useRouter':
+      return { v: router(x) };
     case 'defineSlots':
     case 'useSlots':
       return { v: inst ? x.slotsOf(inst) : new Obj() };
     case 'useAttrs':
       return { v: new Obj() };
+    case 'useDisplay':
+      return { v: display() };
     case 'useRoute':
       return { v: x.route };
     case 'useI18n':
@@ -123,6 +173,16 @@ export function vueCall(x, n, f) {
   }
 }
 
+/** 画面の幅の判定（Vuetify）。PC の幅で表示するものとする。 */
+export const display = () =>
+  new Obj([
+    ...['mobile', 'xs', 'sm', 'md', 'xl', 'xxl', 'smAndDown', 'mdAndDown', 'xlAndUp'].map((k) => [k, false]),
+    ...['lg', 'smAndUp', 'mdAndUp', 'lgAndUp', 'lgAndDown', 'xlAndDown'].map((k) => [k, true]),
+    ['name', 'lg'],
+    ['width', 1280],
+    ['height', 800],
+  ]);
+
 /** ref。初期値が空の場合は、後から代入する API の応答などを値とする。 */
 function state(x, init) {
   let memo;
@@ -135,7 +195,7 @@ function state(x, init) {
       if (v instanceof Obj) {
         v.rx ||= r.rx.slice();
       }
-      memo.v = isEmpty(v) ? x.loaded(v, r.rx, []) : v;
+      memo.v = isEmpty(v) ? x.loaded(v, r.rx, []) : v === false ? x.raised(r.rx) : v;
     }
     return memo.v;
   });

@@ -420,7 +420,7 @@ function finishRun(cx) {
   } = cx;
 
   const res = {
-    v: 7,
+    v: 8,
     cls,
     val,
     at: new Date().toISOString(),

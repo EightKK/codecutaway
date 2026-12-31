@@ -353,6 +353,147 @@ const save = () => fetch('/api/items', { method: 'POST', body: JSON.stringify(fo
     await p.close();
   });
 
+  it('画面イメージで、側面のメニューと本文を横に並べ、ダイアログを閉じて表示する', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'package.json': '{"dependencies":{"vue":"3","vuetify":"3"}}',
+          pages: {
+            'Lot.vue': `<script setup>
+import { ref } from 'vue'
+const drawer = ref(true)
+const target = ref(null)
+const show = async () => { target.value = await (await fetch('/api/lot')).json() }
+</script>
+<template><v-app><v-navigation-drawer v-model="drawer" width="200" color="#102F48"><v-list><v-list-item title="ロット一覧" /></v-list></v-navigation-drawer>
+<v-app-bar><v-app-bar-nav-icon @click="drawer = !drawer" /><v-toolbar-title class="d-none d-md-block">生産管理システム</v-toolbar-title></v-app-bar>
+<v-main><h1>ロット</h1><v-text-field label="ロット番号" variant="outlined" /></v-main>
+<v-dialog :model-value="target !== null"><p class="ask">破棄しますか。</p></v-dialog></v-app></template>`,
+          },
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    await p.click('.side .list button');
+    const frame = p.frameLocator('.scf');
+    const box = (s) =>
+      frame.locator(s).evaluate((e) => {
+        const { x, y, width } = e.getBoundingClientRect();
+        return { x, y, width };
+      });
+    const main = await box('h1');
+    assert.equal((await box('.v-navigation-drawer')).width, 200);
+    assert.ok(main.x >= 200 && main.y < 200, JSON.stringify(main));
+    assert.equal(await frame.locator('.v-toolbar-title').isVisible(), true);
+    assert.ok((await box('.v-app-bar-nav-icon, .v-app-bar .v-btn')).width > 0);
+    assert.equal(await frame.locator('.ask').count(), 0);
+
+    // 閉じているダイアログは、一覧から開く
+    await p.click('.detail summary >> text=/^ダイアログ・メニュー/');
+    await p.check('.detail .scs input');
+    assert.equal(await frame.locator('.ask').innerText(), '破棄しますか。');
+    await p.close();
+  });
+
+  it('画面イメージで、タブを切り替え、リンクの移動先の画面とタブを表示する', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'package.json': '{"dependencies":{"nuxt":"4","vuetify":"3"}}',
+          'nuxt.config.ts': 'export default defineNuxtConfig({})\n',
+          app: {
+            pages: {
+              'index.vue': `<script setup>
+const LINKS = { order: { path: '/orders', query: { tab: 'done' } }, lot: { path: '/lots' } }
+const rows = ref([])
+const linkOf = (kind) => LINKS[kind]
+onMounted(async () => { rows.value = await $fetch('/api/tasks') })
+const add = async () => { await $fetch('/api/lots', { method: 'POST' }); await navigateTo('/lots') }
+</script>
+<template><main><h1>受信箱</h1><p v-for="r in rows" :key="r.id"><NuxtLink class="go" :to="linkOf(r.kind)">決裁する画面へ</NuxtLink></p>
+<button @click="add">ロットの登録</button></main></template>`,
+              'orders.vue': `<script setup>
+/** 受注の一覧 */
+const tab = ref('wait')
+</script>
+<template><main><h1>受注</h1><v-tabs v-model="tab"><v-tab value="wait">未処理</v-tab><v-tab value="done">処理済み</v-tab></v-tabs>
+<p v-if="tab === 'wait'">未処理の内容</p><p v-else>処理済みの内容</p></main></template>`,
+              'lots.vue': '<template><main><h1>ロット</h1></main></template>',
+            },
+          },
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    const open = (url) => p.click(`.side .list button:has-text("${url}")`);
+    const frame = p.frameLocator('.scf');
+    const selected = () => frame.locator('.v-tab.v-tab--selected, .v-tab.on, .v-tab[aria-selected=true]').innerText();
+
+    // タブを選択すると、中身が切り替わる
+    await open('/orders');
+    assert.equal(await frame.locator('p').innerText(), '未処理の内容');
+    await frame.locator('.v-tab', { hasText: '処理済み' }).click();
+    assert.equal(await frame.locator('p').innerText(), '処理済みの内容');
+    assert.equal(await selected(), '処理済み');
+    await p.click('.detail summary >> text=/^条件によって変わる表示/');
+    await p.click('text="元の表示に戻す"');
+    assert.equal(await frame.locator('p').innerText(), '未処理の内容');
+
+    // 移動先が複数あるリンクは、すべての候補を表示する
+    await p.locator('.side .list button').first().click();
+    assert.match(await p.innerText('.detail'), /移動先の画面（2 件）/);
+    await frame.locator('.go').click();
+    const pane = await p.innerText('.detail');
+    assert.match(pane, /リンク\s*決裁する画面へ/);
+    assert.match(pane, /移動先の画面（2 件）/);
+    assert.match(pane, /タブ：処理済み　\/orders/);
+    assert.match(pane, /\/lots/);
+    await frame.locator('button').click();
+    assert.match(await p.innerText('.detail'), /移動先の画面\s*\S+\s*\/lots/);
+
+    await p.click('.center .bar >> text=/^項目一覧/');
+    assert.match(await p.innerText('.center table'), /リンク\s*決裁する画面へ[\s\S]*\/orders、タブ：処理済み/);
+    await p.click('.center .bar >> text="画面イメージ"');
+
+    // 移動先を選択すると、該当するタブを選択した状態で表示する
+    await frame.locator('.go').click();
+    await p.click('.detail li:has-text("/orders") button');
+    await frame.locator('h1', { hasText: '受注' }).waitFor();
+    assert.equal(await frame.locator('p').innerText(), '処理済みの内容');
+    assert.equal(await selected(), '処理済み');
+    await p.close();
+  });
+
+  it('画面イメージで、id で指定するタブ（Bootstrap）の中身を切り替え、JSP のリンクの移動先を表示する', async () => {
+    const p = await openWith([
+      [
+        'repo',
+        {
+          'lot.jsp': `<html><body><h1>ロット</h1><ul class="nav nav-tabs">
+<li class="active"><a data-toggle="tab" href="#base">基本</a></li><li><a data-toggle="tab" href="#log">履歴</a></li></ul>
+<div class="tab-content"><div class="tab-pane active" id="base">基本の内容</div><div class="tab-pane" id="log">履歴の内容</div></div><p><a href="stock.jsp">在庫へ</a></p></body></html>`,
+          'stock.jsp': '<html><body><h1>在庫</h1></body></html>',
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="画面イメージ"');
+    await p.click('.side .list button');
+    const frame = p.frameLocator('.scf');
+    const shown = () => frame.locator('.tab-pane:visible').allInnerTexts();
+    assert.deepEqual(await shown(), ['基本の内容']);
+    await frame.locator('a', { hasText: '履歴' }).click();
+    assert.deepEqual(await shown(), ['履歴の内容']);
+    await frame.locator('a', { hasText: '在庫へ' }).click();
+    await p.click('.detail li:has-text("stock.jsp") button');
+    await frame.locator('h1', { hasText: '在庫' }).waitFor();
+    await p.close();
+  });
+
   it('ネットワーク図を業務ごとに分け、共通部品を除き、業務間の依存を表示する', async () => {
     const files = { web: { src: { lib: {} } }, server: { src: {} } };
     files.web.src.lib['http.js'] = 'export function http() {\n  return 1\n}\n';

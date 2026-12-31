@@ -162,6 +162,9 @@ export function utility(c, colors) {
   if (m || /^(flex|grid|hidden|block|inline-flex|inline-block)$/.test(c)) {
     return `display:${m ? m[1] : c === 'hidden' ? 'none' : c}`;
   }
+  if (/^text-(white|black)$/.test(c)) {
+    return `color:${c.slice(5)}`;
+  }
   m = /^flex-(column|row|col|wrap|nowrap|row-reverse|column-reverse)$/.exec(c);
   if (m) {
     return /wrap/.test(m[1]) ? `flex-wrap:${m[1]}` : `flex-direction:${m[1] === 'col' ? 'column' : m[1]}`;
@@ -216,6 +219,13 @@ export function utility(c, colors) {
   }
   m = /^(position|overflow|float)-(\w+)$/.exec(c);
   return m ? `${m[1]}:${m[2]}` : c === 'border' ? 'border:1px solid rgb(var(--v-theme-on-surface) / 14%)' : '';
+}
+
+const WIDTHS = { sm: 600, md: 960, lg: 1280, xl: 1920 };
+/** 画面の幅によって表示を切り替えるクラス（d-md-flex など）の、最小の幅と内容。 */
+export function responsive(c) {
+  const m = /^d-(sm|md|lg|xl)-(none|flex|inline|block|inline-flex|inline-block|grid)$/.exec(c);
+  return m ? { min: WIDTHS[m[1]], css: `display:${m[2]}` } : null;
 }
 
 const LIGHT = {

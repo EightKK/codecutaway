@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { ROOT, analyzeFiles, analyzeFolder } from '../analyze.mjs';
-import { outline, screen } from '../screens.mjs';
+import { elements, outline, screen } from '../screens.mjs';
 import { Values } from '../../src/value/index.js';
 
 const files = (o) => Object.entries(o).map(([p, text]) => ({ path: p, text }));
@@ -139,6 +139,73 @@ axios.get('/api/item').then((r) => { item.value = r.data })
     );
   });
 
+  it('開閉の状態が実行時に決まるダイアログは、閉じて表示する', async () => {
+    const r = await analyzeFiles(
+      files({
+        ...VUE,
+        'src/leave.ts': `import { shallowRef } from 'vue'
+const KEY = Symbol.for('app.leave')
+const state = ((globalThis as any)[KEY] as any) ?? ((globalThis as any)[KEY] = { request: shallowRef(null) })
+export const useLeave = () => ({ request: state.request })
+`,
+        'src/LeaveDialog.vue': `<script setup lang="ts">
+import { computed } from 'vue'
+import { useLeave } from './leave'
+const { request } = useLeave()
+const open = computed({ get: () => request.value != null, set: () => {} })
+</script>
+<template><v-dialog v-model="open"><p>入力中の内容を破棄しますか。</p></v-dialog></template>
+`,
+        'src/pages/Lots.vue': `<script setup lang="ts">
+import { ref } from 'vue'
+import axios from 'axios'
+import LeaveDialog from '../LeaveDialog.vue'
+const target = ref(null)
+const detail = ref(null)
+const show = async () => { target.value = (await axios.get('/api/lot')).data }
+const more = async () => { detail.value = (await axios.get('/api/lot')).data }
+</script>
+<template><main><h1>ロット</h1>
+<v-dialog :model-value="!!target"><p>{{ target.lotNo }}</p></v-dialog>
+<v-dialog :model-value="target !== null"><p>確認</p></v-dialog>
+<div v-if="detail" class="modal-overlay"><p>{{ detail.lotNo }}</p></div>
+<section v-if="detail"><p>{{ detail.itemName }}</p></section>
+<LeaveDialog /></main></template>
+`,
+      }),
+    );
+    const sc = screen(r, 'Lots.vue');
+    assert.deepEqual(
+      elements(sc).flatMap((n) => (n.n === 'v-dialog' ? [n.a.modelValue] : [])),
+      [false, false, false],
+    );
+    const l = outline(sc);
+    assert.ok(l.includes(' div [detail：非表示]'), l.join('\n'));
+    assert.ok(l.includes(' section [detail]'), l.join('\n'));
+  });
+
+  it('画面の幅の判定（Vuetify の useDisplay）は、PC の幅とする', async () => {
+    const r = await analyzeFiles(
+      files({
+        ...VUE,
+        'src/pages/Wide.vue': `<script setup>
+import { ref } from 'vue'
+import { useDisplay } from 'vuetify'
+const { mobile, mdAndUp } = useDisplay()
+const drawer = ref(!mobile.value)
+</script>
+<template><v-navigation-drawer v-model="drawer"><p>メニュー</p></v-navigation-drawer><b v-if="mdAndUp">広い</b><i v-if="$vuetify.display.xs">狭い</i></template>
+`,
+      }),
+    );
+    const l = elements(screen(r, 'Wide.vue'));
+    assert.equal(l[0].a.modelValue, true);
+    assert.deepEqual(
+      l.map((n) => n.n),
+      ['v-navigation-drawer', 'p', 'b'],
+    );
+  });
+
   it('引数の名前が fetch の関数の呼び出しを、API の呼び出しとして扱わない', async () => {
     const r = await analyzeFiles(
       files({
@@ -253,6 +320,176 @@ $('#go').click(function () { $.get('/api/parts') })
       '   番号',
       '   ＜part.partNo＞',
     ]);
+  });
+});
+
+describe('Vue の画面のタブと移動先', () => {
+  /** タブを選択したときに、表示する分岐。{ 条件: 分岐の番号 } */
+  const branches = (sc, g, i) => Object.fromEntries(sc.t[g].s[i].map(([j, b]) => [sc.w[j].c[0], b]));
+  const page = async (o, end = 'pages/Lots.vue') => screen(await analyzeFiles(files({ ...VUE, ...o })), end);
+
+  it('v-tabs と v-if・v-show のタブで、選択した値ごとに表示する分岐を求める', async () => {
+    const sc = await page({
+      'src/pages/Lots.vue': `<script setup>
+import { computed, ref } from 'vue'
+const tab = ref('list')
+const editable = computed(() => tab.value !== 'log')
+</script>
+<template><v-tabs v-model="tab"><v-tab value="list">一覧</v-tab><v-tab value="edit">編集</v-tab><v-tab value="log">履歴</v-tab></v-tabs>
+<p v-if="tab === 'list'">一覧の内容</p><p v-else-if="tab === 'edit'">編集の内容</p><p v-else>履歴の内容</p>
+<b v-show="editable">変更できます。</b></template>
+`,
+    });
+    assert.deepEqual(
+      sc.t.map((g) => [g.v, g.d]),
+      [[['list', 'edit', 'log'], 0]],
+    );
+    assert.deepEqual(
+      elements(sc)
+        .filter((n) => n.tg)
+        .map((n) => [n.k[0], n.tg]),
+      [
+        ['一覧', [0, 0]],
+        ['編集', [0, 1]],
+        ['履歴', [0, 2]],
+      ],
+    );
+    assert.deepEqual(
+      [0, 1, 2].map((i) => branches(sc, 0, i)),
+      [
+        { "tab === 'list'": 0, editable: 0 },
+        { "tab === 'list'": 1, editable: 0 },
+        { "tab === 'list'": 2, editable: -1 },
+      ],
+    );
+  });
+
+  it('タブの中身を、部品に渡した値と v-window で切り替える', async () => {
+    const sc = await page({
+      'src/Head.vue': `<script setup>
+const tab = defineModel()
+</script>
+<template><v-tabs v-model="tab"><v-tab value="a">A</v-tab><v-tab value="b">B</v-tab></v-tabs></template>
+`,
+      'src/Body.vue': `<script setup>
+const props = defineProps({ mode: String })
+</script>
+<template><p v-if="props.mode === 'b'">B の内容</p></template>
+`,
+      'src/pages/Lots.vue': `<script setup>
+import { ref } from 'vue'
+import Head from '../Head.vue'
+import Body from '../Body.vue'
+const tab = ref('a')
+</script>
+<template><Head v-model="tab" /><Body :mode="tab" />
+<v-window v-model="tab"><v-window-item value="a">1枚目</v-window-item><v-window-item value="b">2枚目</v-window-item></v-window></template>
+`,
+    });
+    assert.equal(sc.t.length, 1);
+    assert.deepEqual(branches(sc, 0, 0), { "props.mode === 'b'": -1, 'タブ：a': 0 });
+    assert.deepEqual(branches(sc, 0, 1), { "props.mode === 'b'": 0, 'タブ：a': 1 });
+  });
+
+  it('中身を含むタブの部品と、クリックで値を設定するボタンを、タブとして扱う', async () => {
+    const sc = await page({
+      'src/pages/Lots.vue': `<script setup>
+import { ref } from 'vue'
+const tab = ref('second')
+const view = ref('table')
+</script>
+<template><el-tabs v-model="tab"><el-tab-pane label="基本" name="first">基本の内容</el-tab-pane><el-tab-pane label="明細" name="second">明細の内容</el-tab-pane></el-tabs>
+<button @click="view = 'table'">表</button><button @click="view = 'chart'">グラフ</button><p v-if="view === 'chart'">グラフの内容</p></template>
+`,
+    });
+    assert.deepEqual(
+      sc.t.map((g) => [g.v, g.d]),
+      [
+        [['first', 'second'], 1],
+        [['table', 'chart'], 0],
+      ],
+    );
+    assert.deepEqual(branches(sc, 1, 1), { "view === 'chart'": 0 });
+    const heads = elements(sc).filter((n) => n.n === 'v-tab');
+    assert.deepEqual(
+      heads.map((n) => n.k[0]),
+      ['基本', '明細'],
+    );
+  });
+
+  it('同じ名前の画面と部品がある場合は、画面から部品を展開する', async () => {
+    const r = await analyzeFiles(
+      files({
+        'package.json': '{"dependencies":{"nuxt":"4"}}',
+        'nuxt.config.ts': 'export default defineNuxtConfig({})\n',
+        'app/pages/stock.vue': '<template><main><Stock /></main></template>\n',
+        'app/components/stock/Stock.vue': '<template><p>在庫の内容</p></template>\n',
+      }),
+    );
+    assert.deepEqual(outline(screen(r, 'pages/stock.vue')), ['main', ' p', '  在庫の内容']);
+  });
+
+  it('移動先の候補を、リンクの位置とクエリーごとに求める', async () => {
+    const r = await analyzeFiles(
+      files({
+        'package.json': '{"dependencies":{"nuxt":"4"}}',
+        'nuxt.config.ts': 'export default defineNuxtConfig({})\n',
+        'app/pages/index.vue': `<script setup>
+const LINKS = { order: { path: '/orders', query: { tab: 'wait' } }, lot: { path: '/lots' } }
+const linkOf = (kind) => LINKS[kind]
+const router = useRouter()
+const withPlant = (to) => ({ path: router.resolve(to).path, query: { plant: 'P1' } })
+</script>
+<template>
+<div v-for="r in rows" :key="r.id"><NuxtLink :to="linkOf(r.kind)">開く</NuxtLink></div>
+<NuxtLink :to="withPlant('/lots?tab=log')">ロット</NuxtLink>
+</template>
+`,
+        'app/pages/orders.vue': '<template><h1>受注</h1></template>\n',
+        'app/pages/lots.vue': '<template><h1>ロット</h1></template>\n',
+      }),
+    );
+    const at = (end) => r.edges.find((e) => e.k === 'nav' && e.t.endsWith(end)).at;
+    assert.deepEqual(at('orders.vue'), [[8, 'tab=wait']]);
+    assert.deepEqual(at('lots.vue')[0], [8]);
+    const link = elements(screen(r, 'pages/index.vue')).filter((n) => n.a?.to)[1];
+    assert.equal(link.a.to.path, '/lots');
+  });
+
+  it('API の共通処理からの移動を、ほかの移動と区別する', async () => {
+    const r = await analyzeFiles(
+      files({
+        'package.json': '{"dependencies":{"nuxt":"4"}}',
+        'nuxt.config.ts': 'export default defineNuxtConfig({})\n',
+        'app/composables/useApi.ts': `export function useApi() {
+  async function send(path: string) {
+    const r = await fetch(path)
+    if (r.status === 401) await navigateTo('/login')
+    return r.json()
+  }
+  return { send }
+}
+`,
+        'app/utils/remove.ts': `export async function removeLot(id: string) {
+  await fetch('/api/lots/' + id, { method: 'DELETE' })
+  await navigateTo('/orders')
+}
+`,
+        'app/pages/orders.vue': '<template><h1>受注</h1></template>\n',
+        'app/pages/index.vue': `<script setup lang="ts">
+const api = useApi()
+const save = async () => { await api.send('/api/lots'); await navigateTo('/lots') }
+</script>
+<template><button @click="save">登録</button><button @click="removeLot('A')">削除</button></template>
+`,
+        'app/pages/login.vue': '<template><h1>ログイン</h1></template>\n',
+        'app/pages/lots.vue': '<template><h1>ロット</h1></template>\n',
+      }),
+    );
+    const nav = (end) => r.edges.find((e) => e.k === 'nav' && e.t.endsWith(end));
+    assert.equal(nav('login.vue').cm, 1);
+    assert.equal(nav('lots.vue').cm, undefined);
+    assert.equal(nav('orders.vue').cm, undefined);
   });
 });
 
