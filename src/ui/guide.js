@@ -1,0 +1,710 @@
+// 使い方。調べる目的から、使用する画面と手順を案内し、対象の要素を設定した状態で画面を開く。
+import { licenseNote } from './license.js';
+import { aiDialog } from './ai.js';
+import { h } from './dom.js';
+import { addTargets } from './impact.js';
+import { badge, jp, sub, title } from './kinds.js';
+import { layout } from './layout.js';
+import { G, S } from './model.js';
+import { go, openAs } from './navigate.js';
+import { saveDialog } from './save.js';
+import { finder, marks, openTab, screenName } from './shell.js';
+import { stateCols } from './state.js';
+
+const T = ['table', 'view'];
+const C = ['col'];
+const TC = [...C, ...T];
+const API = ['api', 'method'];
+const FRONT = ['page', 'event', 'comp', 'func'];
+const ANY = [...FRONT, 'module', ...API, ...TC];
+const KN = {
+  col: 'カラム',
+  table: 'テーブル',
+  view: 'ビュー',
+  api: 'API',
+  method: 'メソッド',
+  page: '画面',
+  event: '画面の操作',
+  comp: '部品',
+  func: '画面側の関数',
+  module: 'モジュール',
+};
+const clear = (o, v) => {
+  if (o) {
+    Object.assign(o, v);
+  }
+};
+const crudCol = (id) => {
+  const n = G.N.get(id);
+  S.crudU = 'col';
+  S.crudTb = n.t || n.id;
+  S.crudBy = 'api';
+  S.crudF = '';
+  S.crudT = n.k === 'col' ? n.cn : '';
+  S.crudW = false;
+  openAs('crud', id);
+};
+/**
+ * 目的の一覧。
+ * t：目的、w：検索に使う語、tab：使用する画面、k：対象にできる要素の種類（ない場合は対象が不要）、opt：対象を選択せずに開ける、ok：対象の追加の条件、
+ * open：画面を開く処理、s：手順、n：注意、rel：関連する目的
+ */
+const P = [
+  {
+    g: 'データ',
+    id: 'upd',
+    t: 'カラムの値が、どこから、どのような値で更新されるかを調べる',
+    w: '登録 設定 項目 書き込み 取得元 代入 値がおかしい 不正',
+    tab: 'upd',
+    k: TC,
+    open: (id) => {
+      S.updF = '';
+      S.updS = '';
+      openAs('upd', id);
+    },
+    s: [
+      '「API・処理」で、更新する処理を確認します。',
+      '「値」と「取得元」で、設定する値と、その値が画面の入力・別のテーブル・固定値のどれかを確認します。',
+      '「条件・対象の行」で、更新する条件と、対象になる行を確認します。',
+      '「ソース」を選択し、該当する行を表示します。',
+    ],
+    n: '同じ内容は、構造図でカラムを選択し、詳細の「設定される値」でも確認できます。',
+    rel: ['crudc', 'st', 'imp'],
+  },
+  {
+    g: 'データ',
+    id: 'crudc',
+    t: 'カラムを登録・参照・更新している処理を一覧にする',
+    w: '項目 使用箇所 CRUD 参照',
+    tab: 'crud',
+    k: TC,
+    open: crudCol,
+    s: [
+      '行の API ごとに、C（登録）・R（参照）・U（更新）を確認します。',
+      'API を呼び出している画面も確認する場合は、「呼び出し元の画面を表示」を選択します。',
+      '更新だけを確認する場合は、「登録・更新のみ」を選択します。',
+      '資料に使用する場合は、「CSV出力」を選択します。',
+    ],
+    rel: ['upd', 'use'],
+  },
+  {
+    g: 'データ',
+    id: 'use',
+    t: 'テーブルを使用している画面・API・定期処理を調べる',
+    w: '使用箇所 どこで 影響範囲',
+    tab: 'map',
+    k: TC,
+    open: (id) => {
+      S.mode = 'route';
+      S.opf = 'all';
+      S.dt = 'imp';
+      go(id);
+    },
+    s: [
+      '構造図で、テーブルから画面までの経路を確認します。',
+      '右の「影響範囲」で、使用している画面・API・定期処理の一覧を確認します。',
+      '更新する処理だけを表示する場合は、「操作」で「登録・更新・削除」（カラムの場合は「登録・更新」）を選択します。',
+    ],
+    rel: ['crudc', 'imp'],
+  },
+  {
+    g: 'データ',
+    id: 'st',
+    t: 'データの状態が、どの処理で、どのように変わるかを調べる',
+    w: 'ステータス 区分 状態遷移図 変化',
+    tab: 'st',
+    k: TC,
+    opt: 1,
+    ok: (n) => stateCols().some((x) => x.c === n || x.c.t === n.id),
+    okT: '更新する区分値があるテーブル・カラム',
+    open: (id) => {
+      clear(S.stq, { f: '', no: null, k: null, any: true, cur: null });
+      id ? openAs('st', id) : openTab('st');
+    },
+    s: [
+      '遷移図で、変更前と変更後の状態を確認します。',
+      '図の番号または状態を選択し、変更する API・処理と条件を下の一覧で確認します。',
+      '「判定元」で、変更前の状態を何から求めたかを確認します。',
+      '図を設計書に使用する場合は、「Mermaid形式でコピー」を選択します。',
+    ],
+    n: '「確認条件なし」の意味は、画面の「見方」で確認できます。',
+    rel: ['upd'],
+  },
+  {
+    g: 'データ',
+    id: 'crud',
+    t: 'API・画面とテーブルの対応を、表で把握する',
+    w: 'CRUD図 マトリクス 全体 設計書',
+    tab: 'crud',
+    open: () => {
+      S.crudU = 'table';
+      S.crudBy = 'api';
+      S.crudF = S.crudT = '';
+      S.crudW = false;
+      openTab('crud');
+    },
+    s: [
+      '「行」で、単位を選択します。画面と API の対応も確認する場合は、「画面ごとのAPI」を選択します。名前が途中で切れる場合は、見出しの右端をドラッグして列の幅を変更します。',
+      '「行を絞り込み」「テーブルを絞り込み」で、対象の業務に絞り込みます。',
+      '資料に使用する場合は、「CSV出力」を選択します。',
+    ],
+    rel: ['crudc', 'sum'],
+  },
+
+  {
+    g: '処理の流れ',
+    id: 'caller',
+    t: 'API が、どの画面のどのボタン・処理から呼ばれるかを調べる',
+    w: '呼び出し元 ボタン 操作 イベント クリック 起点 画面の表示時',
+    tab: 'map',
+    k: ['api'],
+    open: (id) => {
+      S.mode = 'route';
+      S.dt = 'rel';
+      go(id);
+    },
+    s: [
+      '右の「関係」の「呼び出す画面の操作」で、画面ごとに、ボタンなどの操作と画面の処理（表示時・値の変更時など）を確認します。',
+      '操作の下に、API を呼び出すまでに通る関数を順に表示します。関数を選択すると、呼び出している行のソースを表示します。',
+      '複数の API をまとめて確認する場合は、CRUD表の「行」で「画面ごとのAPI」を選択し、「画面の操作を表示」を選択します。',
+    ],
+    n: 'テーブルを操作しない API は、CRUD表には表示しません。',
+    rel: ['flow', 'crud'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'flow',
+    t: '画面や API から、テーブルまでの処理の流れを把握する',
+    w: '呼び出し関係 構造 全体像 追う',
+    tab: 'map',
+    k: [...FRONT, ...API],
+    open: (id) => {
+      S.mode = 'route';
+      S.dt = 'rel';
+      go(id);
+    },
+    s: [
+      '左から右へ、画面・API・Controller・Service・Repository・テーブルの順に経路を確認します。',
+      '要素が多い場合は、「クラス」に切り替えます。',
+      '要素を選択し、右の「関係」「ソース」で内容を確認します。',
+    ],
+    rel: ['seq', 'evt', 'path'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'seq',
+    t: '処理の順序・条件分岐・繰り返しを調べる',
+    w: 'シーケンス図 ロジック 処理内容 設計書',
+    tab: 'seq',
+    k: ['event', 'func', ...API],
+    open: (id) => openAs('seq', id),
+    s: [
+      '上から下へ、呼び出しの順序を確認します。枠は、条件・繰り返し・トランザクションの範囲です。',
+      '図が大きい場合は、「呼び出しの階層」を減らすか、不要なクラスを「×」で非表示にします。',
+      '設計書に使用する場合は、「Mermaid形式でコピー」を選択します。',
+    ],
+    rel: ['flow', 'tx'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'evt',
+    t: '画面の操作や API の実行で、何が登録・更新されるかを調べる',
+    w: 'ボタン 登録内容 更新内容 保存',
+    tab: 'upd',
+    k: [...FRONT, ...API],
+    open: (id) => {
+      S.updF = '';
+      S.updS = '';
+      openAs('upd', id);
+    },
+    s: [
+      '「画面の操作」と「API・処理」で、対象の操作を確認します。',
+      '「テーブル」「カラム」「値」で、登録・更新する内容を確認します。',
+      '「条件・対象の行」で、更新する条件を確認します。',
+    ],
+    rel: ['upd', 'seq'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'qry',
+    t: '検索の結合条件・絞り込み条件を調べる',
+    w: 'WHERE JOIN SQL 抽出 データが表示されない',
+    tab: 'qry',
+    k: API,
+    open: (id) => {
+      clear(S.qf, { f: '', op: '' });
+      openAs('qry', id);
+    },
+    s: [
+      '「絞り込み条件」と「結合条件」で、取得するデータの範囲を確認します。',
+      '「実行する条件」がある場合は、その条件を満たすときだけ実行します。',
+      '特定のテーブルだけを確認する場合は、「テーブル・条件で絞り込み」に入力します。',
+    ],
+    n: '画面にデータが表示されない原因を調べる場合は、画面が呼び出す API を対象にします。',
+    rel: ['evt', 'flow'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'path',
+    t: '2つの要素がつながっているか、経路を調べる',
+    w: '到達 関係 つながり 呼び出し経路',
+    tab: 'map',
+    k: ANY,
+    lb: '始点',
+    open: (id) => {
+      go(id);
+      S.mode = 'path';
+      S.to = null;
+      openTab('map');
+    },
+    s: [
+      '「終点」に、もう一方の要素を入力して選択します。',
+      '始点から終点までの経路を確認します。経路が多い場合は、「最短の経路のみ」を選択します。',
+      '経路がない場合は、「始点と終点を入れ替え」を選択し、逆方向も確認します。',
+    ],
+    rel: ['flow'],
+  },
+
+  {
+    g: '変更の影響',
+    id: 'imp',
+    t: '変更するテーブル・メソッドなどの影響を受ける画面を洗い出す',
+    w: '影響調査 テスト範囲 改修 見積 修正',
+    tab: 'imp',
+    k: ANY,
+    open: (id) => {
+      addTargets([id]);
+      clear(S.imq, { v: 'page', f: '' });
+      openAs('imp', id);
+    },
+    s: [
+      '変更する要素がほかにもある場合は、左の「追加する要素を検索」で追加します。',
+      'テーブル・カラムは、対象にする操作（登録・更新・削除、または参照）を選択します。',
+      '「確認する画面と操作」で、確認の対象になる画面を確認します。',
+      'メソッドや API を変更する場合は、「データを介した影響」で、同じカラムを参照しているほかの処理も確認します。',
+      '確認項目として使用する場合は、「Markdown形式でコピー」または「CSV出力」を選択します。',
+    ],
+    rel: ['use', 'run', 'diff'],
+  },
+  {
+    g: '変更の影響',
+    id: 'run',
+    t: '変更した後に実行するテストを選ぶ',
+    w: 'JUnit pytest Playwright Vitest 回帰テスト リグレッション 実行コマンド',
+    tab: 'imp',
+    k: ANY,
+    open: (id) => {
+      addTargets([id]);
+      S.imq = { ...(S.imq || {}), v: G.r.tests ? 'test' : 'page', f: '' };
+      openAs('imp', id);
+    },
+    s: [
+      '変更する要素がほかにもある場合は、左の「追加する要素を検索」で追加します。',
+      '「実行するテスト」で、対象の処理を実行するテストを確認します。「直接」「経由」のテストを優先します。',
+      'テストが多い場合は、「前処理だけで使用するテストを含む」「推定を含む」の選択を解除します。',
+      '「実行コマンドをコピー」を選択し、ターミナルに貼り付けて実行します。',
+    ],
+    n: 'テストコードを含むフォルダを解析した場合に使用できます。',
+    rel: ['imp', 'notest'],
+  },
+  {
+    g: '変更の影響',
+    id: 'diff',
+    t: '変更前と変更後のソースの違いと、影響を確認する',
+    w: '差分 リリース レビュー 比較 バージョン',
+    tab: 'diff',
+    open: () => openTab('diff'),
+    s: [
+      '変更前のソースを解析し、「解析結果を保存」で保存しておきます。',
+      '変更後のソースを解析し、「比較元のファイルを選択」で保存したファイルを選択します。',
+      '種類ごとに、追加・削除・変更した内容と、影響を受ける画面・API を確認します。',
+    ],
+    rel: ['imp'],
+  },
+
+  {
+    g: '品質・障害の調査',
+    id: 'tx',
+    t: '途中でエラーになった場合に、どこまで取り消されるかを調べる',
+    w: 'トランザクション ロールバック コミット 整合性',
+    tab: 'tx',
+    k: API,
+    open: (id) => {
+      S.txq = { ...(S.txq || { all: false, kind: '' }), v: 'one', f: '' };
+      openAs('tx', id);
+    },
+    s: [
+      '枠ごとに、同じトランザクションに含まれるテーブルの操作を確認します。',
+      '「トランザクションの外」にある操作は、エラーになっても取り消されません。',
+      'システム全体を確認する場合は、「確認が必要な処理」に切り替えます。',
+    ],
+    rel: ['dead', 'seq'],
+  },
+  {
+    g: '品質・障害の調査',
+    id: 'dead',
+    t: 'デッドロックになる可能性がある処理を探す',
+    w: 'ロック 競合 排他 性能 待ち',
+    tab: 'tx',
+    open: () => {
+      S.txq = { ...(S.txq || { all: false, kind: '' }), v: 'rev', f: '' };
+      openTab('tx');
+    },
+    s: [
+      '同じ2つのテーブルを、逆の順序でロック・更新する処理の組み合わせを確認します。',
+      'エラーが発生したテーブルがわかっている場合は、「API・テーブルで絞り込み」に入力します。',
+      'API を選択し、ロックと更新の順序を確認します。',
+    ],
+    n: '実行時に対象の行が重ならない組み合わせも含みます。ソースで対象の行を確認してください。',
+    rel: ['tx'],
+  },
+  {
+    g: '品質・障害の調査',
+    id: 'met',
+    t: '複雑なメソッド・クラスを探す',
+    w: '複雑度 リファクタリング 行数 指標 品質',
+    tab: 'met',
+    open: () => {
+      clear(S.mt, { view: 'list', f: '', min: 0 });
+      openTab('met');
+    },
+    s: [
+      '複雑度の大きい順に確認します。10 を超えるメソッドが、見直しの目安です。',
+      '「クラス」に切り替え、集中しているクラスを確認します。',
+      '「ツリーマップ」で、全体の中での偏りを確認します。',
+    ],
+    rel: ['chk'],
+  },
+  {
+    g: '品質・障害の調査',
+    id: 'chk',
+    t: '使用していない API・メソッド・テーブルを探す',
+    w: '未使用 不要 デッドコード 削除 要確認',
+    tab: 'check',
+    open: () => openTab('check'),
+    s: [
+      '「画面から呼び出していない API」「どこからも呼び出していないメソッド」などの項目を確認します。',
+      '名前を選択し、構造図で呼び出し元がないことを確認します。',
+    ],
+    n: '他システムや設定ファイルから呼び出している場合もあります。削除する前に確認してください。',
+    rel: ['met', 'use'],
+  },
+  {
+    g: '品質・障害の調査',
+    id: 'notest',
+    t: 'テストがない API・メソッドを探す',
+    w: 'JUnit pytest Playwright Vitest テスト不足 カバレッジ 網羅 未テスト',
+    tab: 'tst',
+    open: () => {
+      S.tsq = { ...(S.tsq || { u: 'api', fw: '', only: false }), v: 'none', st: 'no', f: '' };
+      openTab('tst');
+    },
+    s: [
+      '「対象」で、API・サーバー側のメソッド・画面などを選択します。',
+      'API は登録・更新・削除するテーブルが多い順、メソッドは複雑度の大きい順に表示します。上から順に、テストの追加を検討します。',
+      '「テスト」で「経由のみ」を選択すると、直接のテストがない処理を確認できます。',
+    ],
+    n: '実行した行・分岐の割合（カバレッジ）は判定できません。',
+    rel: ['spec', 'met'],
+  },
+  {
+    g: '処理の流れ',
+    id: 'spec',
+    t: '処理の仕様を、テストから確認する',
+    w: 'JUnit pytest Playwright Vitest テストケース 期待値 仕様',
+    tab: 'map',
+    k: [...FRONT, ...API, ...TC],
+    open: (id) => {
+      S.mode = 'route';
+      S.dt = 'tst';
+      go(id);
+    },
+    s: [
+      '右の「テスト」で、対象を実行するテストを確認します。「直接」のテストほど、対象の仕様を表します。',
+      'テストの名前を選択し、「ソース」で条件と期待する結果を確認します。',
+    ],
+    n: 'テストコードを含むフォルダを解析した場合に使用できます。',
+    rel: ['notest', 'seq'],
+  },
+
+  {
+    g: '品質・障害の調査',
+    id: 'diag',
+    t: '画面・API・テーブルがつながらない原因を調べる',
+    w: '診断 つながらない 表示されない 解析の設定 共通関数 axios プロキシ 割合 クラスファイル',
+    tab: 'diag',
+    open: () => openTab('diag'),
+    s: [
+      '「つながった割合」で、割合が低い段階を確認します。',
+      '「原因と対処」で、「要対応」の項目から順に対処します。',
+      '独自の共通関数で API を呼び出している場合や、URL の先頭が異なる場合は、「設定に追加」を選択し、「保存して再解析」を選択します。',
+    ],
+    n: 'テーブルを使わない API や、API を呼び出さない画面もあるため、100% にならない場合があります。',
+    rel: ['sum', 'chk'],
+  },
+  {
+    g: '資料作成・引継ぎ',
+    id: 'sum',
+    t: 'システム全体の規模と、解析の状況を把握する',
+    w: '概要 件数 引継ぎ 規模',
+    tab: 'sum',
+    open: () => openTab('sum'),
+    s: [
+      '「件数」で、画面・API・テーブルなどの数を確認します。',
+      '「操作しているメソッドが多いテーブル」で、中心になるテーブルを確認します。',
+      '「解析の状況」で、推定を含む割合を確認します。段階ごとの割合は、「診断」で確認します。',
+    ],
+    rel: ['diag', 'crud', 'flow'],
+  },
+  {
+    g: '資料作成・引継ぎ',
+    id: 'ai',
+    t: 'AI に調査・修正を依頼するための資料を作成する',
+    w: 'ChatGPT Claude Copilot プロンプト 依頼 AI',
+    nm: 'AI向けの出力',
+    k: ANY,
+    lead: 'どの画面でも、上部の「AI向けの出力」から開けます。',
+    open: (id) => aiDialog(id),
+    s: [
+      '「依頼文」で、依頼する内容を選択します。',
+      '必要な情報（ソース、テーブル定義など）を選択します。',
+      '「コピー」を選択し、AI に貼り付けます。',
+    ],
+    n: '社外のサービスに貼り付ける場合は、ソースコードの取り扱いの規則を確認してください。',
+    rel: ['seq'],
+  },
+  {
+    g: '資料作成・引継ぎ',
+    id: 'save',
+    t: '解析結果を保存し、ほかの人と共有する',
+    w: '配布 共有 HTML 出力',
+    nm: '解析結果の保存',
+    lead: 'どの画面でも、右上の「解析結果を保存」から開けます。',
+    open: () => saveDialog(),
+    s: [
+      'ソースコードを渡さない場合は、「ソースコードを含める」の選択を解除します。',
+      '保存した HTML ファイルを渡します。受け取った人は、開くだけで同じ内容を閲覧できます。',
+      '次回の「差分比較」の比較元としても使用できます。',
+    ],
+    rel: ['diff'],
+  },
+];
+const byId = (id) => P.find((p) => p.id === id);
+const okN = (p, n) => !!n && !n.unk && !n.syn && p.k?.includes(n.k) && (!p.ok || p.ok(n));
+const place = (p) => p.nm || screenName(p.tab);
+const start = (p, id) => {
+  S.hw = p.tab ? { id: p.id, tab: p.tab } : null;
+  p.open(id);
+};
+/** 画面の上部に表示する手順。案内から開いた画面だけに表示する。 */
+export function guideStrip(re) {
+  const p = S.hw && S.hw.tab === S.tab && byId(S.hw.id);
+  if (!p) {
+    return null;
+  }
+  return h(
+    'div',
+    { cls: 'gst', role: 'note' },
+    h(
+      'div',
+      null,
+      h('b', null, p.t),
+      h(
+        'ol',
+        null,
+        p.s.map((x) => h('li', null, x)),
+      ),
+    ),
+    h(
+      'div',
+      { cls: 'gsa' },
+      h(
+        'button',
+        {
+          cls: 'btn',
+          onclick: () => {
+            S.hwq = { ...(S.hwq || { f: '' }), id: p.id };
+            openTab('how');
+          },
+        },
+        '使い方に戻る',
+      ),
+      h(
+        'button',
+        {
+          cls: 'btn',
+          onclick: () => {
+            S.hw = null;
+            re();
+          },
+        },
+        '手順を閉じる',
+      ),
+    ),
+  );
+}
+
+/** 使い方を開いたときに最初に選択する目的。直前に表示していた画面に合わせる。 */
+export const guideFrom = (tab) => {
+  const p = (S.hw?.tab === tab && byId(S.hw.id)) || (tab === 'map' && !S.root ? null : P.find((x) => x.tab === tab));
+  S.hwq = { f: '', id: p?.id || S.hwq?.id || P[0].id };
+};
+
+export function guideTab(bodyEl) {
+  const q = (S.hwq ??= { f: '', id: P[0].id });
+  const ls = h('div', { cls: 'list' });
+  const cen = h('div', { cls: 'full gd' });
+  const side = h('div', { cls: 'side' });
+  bodyEl.replaceChildren(layout('map gw', side, cen, null, 'lwGd'));
+  const hit = (p) =>
+    q.f
+      .trim()
+      .toLowerCase()
+      .split(/[\s　]+/)
+      .filter(Boolean)
+      .every((w) => [p.t, p.w, p.g, place(p), ...p.s].join(' ').toLowerCase().includes(w));
+  const drawL = () => {
+    const l = P.filter(hit);
+    ls.replaceChildren(
+      ...[...new Set(l.map((p) => p.g))].flatMap((g) => [
+        h('h4', null, g),
+        ...l
+          .filter((p) => p.g === g)
+          .map((p) =>
+            h(
+              'button',
+              {
+                cls: 'gi' + (p.id === q.id ? ' on' : ''),
+                'aria-current': p.id === q.id ? 'true' : null,
+                onclick: () => show(p.id),
+              },
+              h('span', null, p.t),
+              h('small', null, place(p)),
+            ),
+          ),
+      ]),
+      ...(l.length ? [] : [h('div', { cls: 'empty' }, '一致する目的はありません。')]),
+    );
+  };
+  const show = (id) => {
+    q.id = id;
+    drawL();
+    draw();
+  };
+  const draw = () => {
+    const p = byId(q.id) || P[0];
+    const cur = G.N.get(S.cur);
+    const kinds =
+      p.okT ||
+      (p.k === ANY
+        ? '画面・API・メソッド・テーブル・カラムなど'
+        : [...new Set(p.k || [])].map((k) => KN[k]).join('・'));
+    let pick = null;
+    if (p.k) {
+      const inp = h('input', {
+        type: 'search',
+        cls: 'btn',
+        placeholder: `${p.lb || '対象'}の名前・説明で検索`,
+        'aria-label': `${p.lb || '対象'}を検索`,
+      });
+      const hits = h('div', { cls: 'hits', hidden: true });
+      finder(
+        inp,
+        hits,
+        (id) => start(p, id),
+        60,
+        (n) => okN(p, n),
+      );
+      const seen = [...new Set([...(cur ? [cur.id] : []), ...marks().rec, ...marks().fav])]
+        .map((i) => G.N.get(i))
+        .filter((n) => okN(p, n))
+        .slice(0, 5);
+      pick = h(
+        'section',
+        null,
+        h('h3', null, `${p.lb || '対象'}の選択`),
+        h('p', null, `${kinds}を選択すると、「${place(p)}」を開きます。`),
+        h('div', { cls: 'pk' }, inp, hits),
+        seen.length
+          ? h(
+              'div',
+              { cls: 'gr' },
+              h('div', { cls: 'sub' }, '現在の対象・最近見た要素・お気に入り'),
+              seen.map((n) =>
+                h(
+                  'button',
+                  { cls: 'gc', title: n.n, onclick: () => start(p, n.id) },
+                  badge(n),
+                  h('span', null, n.k === 'col' ? n.n : title(n)),
+                  h('small', null, n.k === 'col' ? jp(n) : sub(n)),
+                ),
+              ),
+            )
+          : null,
+        p.opt
+          ? h(
+              'p',
+              { cls: 'go' },
+              h('button', { cls: 'btn', onclick: () => start(p) }, `対象を選択せずに「${place(p)}」を開く`),
+            )
+          : null,
+      );
+    } else {
+      pick = h(
+        'section',
+        null,
+        h('p', { cls: 'go' }, h('button', { cls: 'btn pri', onclick: () => start(p) }, `「${place(p)}」を開く`)),
+      );
+    }
+    cen.replaceChildren(
+      h('h2', null, p.t),
+      h('p', { cls: 'gp' }, '使用する画面：', h('b', null, place(p))),
+      p.lead ? h('p', null, p.lead) : '',
+      pick,
+      h(
+        'section',
+        null,
+        h('h3', null, '確認の手順'),
+        h(
+          'ol',
+          null,
+          p.s.map((x) => h('li', null, x)),
+        ),
+        p.n ? h('p', { cls: 'sub' }, p.n) : null,
+      ),
+      h(
+        'section',
+        null,
+        h('h3', null, '関連する目的'),
+        h(
+          'ul',
+          { cls: 'rel' },
+          p.rel
+            .map(byId)
+            .map((x) =>
+              h('li', null, h('button', { cls: 'lnk', onclick: () => show(x.id) }, x.t), h('small', null, place(x))),
+            ),
+        ),
+      ),
+    );
+    cen.scrollTop = 0;
+  };
+  side.append(
+    h('input', {
+      type: 'search',
+      cls: 'flt',
+      placeholder: '目的・キーワードで絞り込み',
+      'aria-label': '目的・キーワードで絞り込み',
+      value: q.f,
+      oninput: (e) => {
+        q.f = e.target.value;
+        drawL();
+      },
+    }),
+    ls,
+  );
+  drawL();
+  draw();
+  side.append(licenseNote());
+  ls.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}

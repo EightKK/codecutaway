@@ -1,0 +1,60 @@
+# 変更を検査する。main では、package.json のバージョンが Releases になければ、続けて登録する。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run example
+      - run: npm test
+      - run: npm run build
+      - name: ライセンスの一覧が最新であることを確認する
+        run: git diff --exit-code THIRD-PARTY-NOTICES.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        with:
+          name: codecutaway
+          path: dist/codecutaway.html
+          if-no-files-found: error
+
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: codecutaway
+          path: dist
+      - run: node scripts/release.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

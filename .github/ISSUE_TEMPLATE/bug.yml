@@ -1,0 +1,30 @@
+name: 不具合の報告
+description: 解析結果や画面の不具合を報告する
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 業務のソースコードや、社内の情報を含む解析結果を記載・添付しないでください。
+  - type: textarea
+    id: result
+    attributes:
+      label: 期待する結果と、実際の結果
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: 再現できる最小のソースコード
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: CodeCutaway のバージョン
+      description: 最初の画面、または「使い方」に表示します。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: ブラウザーと、使用しているライブラリーのバージョン

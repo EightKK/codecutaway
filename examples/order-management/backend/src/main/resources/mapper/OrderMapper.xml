@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="example.order.OrderMapper">
+
+    <select id="search" resultType="example.order.OrderRow">
+        SELECT order_id, customer_name, product_name, quantity, amount, status
+          FROM order_list
+        <where>
+            <if test="status != null">
+                status = #{status}
+            </if>
+        </where>
+         ORDER BY order_id
+    </select>
+
+    <select id="findUnitPrice" resultType="java.math.BigDecimal">
+        SELECT unit_price FROM product WHERE product_code = #{productCode}
+    </select>
+
+    <select id="findProductCode" resultType="string">
+        SELECT product_code FROM sales_order WHERE order_id = #{orderId}
+    </select>
+
+    <select id="findQuantity" resultType="int">
+        SELECT quantity FROM sales_order WHERE order_id = #{orderId}
+    </select>
+
+    <insert id="insert">
+        INSERT INTO sales_order (customer_name, product_code, quantity, amount, status)
+        VALUES (#{customerName}, #{productCode}, #{quantity}, #{amount}, #{status})
+    </insert>
+
+    <update id="updateShipped">
+        UPDATE sales_order
+           SET status = #{status}, shipped_at = now()
+         WHERE order_id = #{orderId}
+           AND status = 'RECEIVED'
+    </update>
+
+    <update id="updateStatus">
+        UPDATE sales_order SET status = #{to} WHERE order_id = #{orderId} AND status = #{from}
+    </update>
+</mapper>

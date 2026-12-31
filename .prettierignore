@@ -1,0 +1,6 @@
+node_modules/
+dist/
+scripts/licenses/
+test/fixtures/**/target/
+package-lock.json
+THIRD-PARTY-NOTICES.txt

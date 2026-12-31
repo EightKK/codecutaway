@@ -1,0 +1,60 @@
+{
+  "name": "codecutaway",
+  "version": "1.0.0",
+  "description": "Web アプリのソースコードを解析し、画面から API・Java・テーブルまでのつながりをメソッド単位で閲覧できる、単一の HTML ファイルのツール",
+  "keywords": [
+    "code-map",
+    "static-analysis",
+    "call-graph",
+    "crud",
+    "impact-analysis",
+    "vue",
+    "typescript",
+    "java",
+    "spring-boot",
+    "jooq",
+    "mybatis",
+    "python",
+    "postgresql"
+  ],
+  "homepage": "https://github.com/EightKK/codecutaway#readme",
+  "bugs": "https://github.com/EightKK/codecutaway/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EightKK/codecutaway.git"
+  },
+  "license": "MIT",
+  "author": "EightKK",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"test/analysis/*.test.mjs\"",
+    "test:e2e": "node --test \"test/e2e/*.test.mjs\"",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run lint && npm run format:check && npm test && npm run build && npm run test:e2e",
+    "example": "mvn -q -f examples/order-management/backend/pom.xml test-compile",
+    "release": "npm run example && npm run check && node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@vue/compiler-dom": "^3.5.48",
+    "libpg-query": "^18.3.0",
+    "tree-sitter-java": "^0.23.5",
+    "tree-sitter-python": "0.25.0",
+    "typescript": "^6.0.3",
+    "web-tree-sitter": "^0.27.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3"
+  }
+}
