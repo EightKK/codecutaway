@@ -1,5 +1,5 @@
 // 依存関係図。フォルダ・パッケージの間の依存を、依存の向きに並べて表示する。
-import { cycleList, dirText, kindBoxes, oldNote, pairSection, tag, unitPane } from './dep-pane.js';
+import { cycleList, dirText, kindBoxes, oldNote, pairSection, saveCsv, tag, unitPane } from './dep-pane.js';
 import {
   KIND_NAME,
   TABLES,
@@ -17,7 +17,6 @@ import { h, num } from './dom.js';
 import { layered } from './layers.js';
 import { layout } from './layout.js';
 import { G, S } from './model.js';
-import { save } from './save.js';
 import { openTab, target, viewed } from './shell.js';
 
 const W = 210;
@@ -504,7 +503,6 @@ function detailOf(cx) {
 
 function csv(cx) {
   const { edges, units, kinds } = cx;
-  const z = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
   const on = ['call', 'api', 'imp', 'inh', 'db'].filter((k) => kinds.has(k));
   const rows = [
     ['依存元', '依存元のファイル', '依存先', '依存先のファイル', ...on.map((k) => KIND_NAME[k])],
@@ -513,8 +511,5 @@ function csv(cx) {
       return [s.n, s.f, t.n, t.f, ...on.map((k) => e.k[k] || '')];
     }),
   ];
-  save(
-    new Blob(['\ufeff' + rows.map((r) => r.map(z).join(',')).join('\r\n')], { type: 'text/csv' }),
-    `${G.r.name}_依存関係.csv`,
-  );
+  saveCsv(rows, `${G.r.name}_依存関係.csv`);
 }

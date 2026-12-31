@@ -17,6 +17,7 @@ const VIEWS = [
   ['構造', '影響調査'],
   ['構造', '依存関係図'],
   ['構造', 'ネットワーク図'],
+  ['構造', '業務間の依存'],
   ['データ', 'CRUD表'],
   ['データ', '更新内容'],
   ['データ', '参照条件'],
@@ -299,6 +300,60 @@ describe('ブラウザーでの操作', () => {
       await p.click('.nd.sel');
     }
     assert.match(await p.innerText('.detail'), /情報が含まれていません/);
+    await p.close();
+  });
+
+  it('ネットワーク図を業務ごとに分け、共通部品を除き、業務間の依存を表示する', async () => {
+    const files = { web: { src: { lib: {} } }, server: { src: {} } };
+    files.web.src.lib['http.js'] = 'export function http() {\n  return 1\n}\n';
+    for (const [a, b] of [
+      ['order', 'stock'],
+      ['stock', 'order'],
+    ]) {
+      files.web.src[a] = {};
+      for (let i = 0; i < 10; i++) {
+        const more = i < (a === 'order' ? 4 : 1);
+        files.web.src[a][`${a}${i}.js`] =
+          `import { http } from '../lib/http'\n${more ? `import { ${b}9 } from '../${b}/${b}9'\n` : ''}` +
+          `export function ${a}${i}() {\n  return http()${more ? ` + ${b}9()` : ''}\n}\n`;
+      }
+      files.server.src[a] = { [`${a}Api.js`]: `export function ${a}Api() {\n  return 1\n}\n` };
+    }
+    const p = await openWith([['repo', files]]);
+    await analyze(p);
+    await p.click('.subbar .tabs >> text="ネットワーク図"');
+    await p.waitForSelector('.nw canvas[data-done="1"]');
+    assert.match(await p.innerText('.bar'), /要素 20 件　関係 5 件（共通部品 1 件を除く）/);
+    const pane = await p.innerText('.detail');
+    assert.match(pane, /業務・機能（2）/);
+    assert.match(pane, /order → stock 4　stock → order 1/);
+    assert.match(pane, /共通部品（1）/);
+
+    // 共通部品を選択すると、図に加えて依存元を表示する
+    await p.click('.detail >> text="http.js"');
+    await p.waitForSelector('.nw canvas[data-done="1"]');
+    assert.match(await p.innerText('.bar'), /要素 21 件/);
+    assert.match(await p.innerText('.detail'), /依存元（20）/);
+    await p.focus('.nw canvas');
+    await p.keyboard.press('Escape');
+    await p.selectOption('.bar select', 'none');
+    assert.doesNotMatch(await p.innerText('.detail'), /業務・機能（/);
+    await p.selectOption('.bar select', 'area');
+
+    await p.click('text="業務間の依存を表示"');
+    assert.deepEqual(await p.$$eval('.ax tbody th', (l) => l.map((e) => e.textContent)), ['order', 'stock']);
+    assert.deepEqual(await p.$$eval('.ax td button', (l) => l.map((e) => e.ariaLabel)), [
+      'order → stock 4 件',
+      'stock → order 1 件（逆方向）',
+    ]);
+    await p.click('.ax td.back button');
+    assert.match(await p.innerText('.detail'), /stock から order への依存（1）[\s\S]*stock0\.js → order9\.js/);
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('text="CSV出力"')]);
+    const csv = fs.readFileSync(await download.path(), 'utf8').split('\r\n');
+    assert.equal(csv.length, 6);
+    await p.click('.detail >> text="order9.js"');
+    await p.waitForSelector('.nw canvas[data-done="1"]');
+    assert.match(await p.innerText('.detail h2'), /order9\.js/);
     await p.close();
   });
 

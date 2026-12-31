@@ -1,5 +1,6 @@
 // 画面の枠・タブ・最近見た要素・お気に入り。
 import { depTab } from './dep-graph.js';
+import { areaTab } from './area-tab.js';
 import { netTab } from './network.js';
 import { aiDialog } from './ai.js';
 import { setPicked } from './analyze.js';
@@ -102,6 +103,7 @@ const NAV = () => [
       ['imp', '影響調査'],
       ['dep', '依存関係図'],
       ['net', 'ネットワーク図'],
+      ['area', '業務間の依存'],
     ],
   ],
   [
@@ -534,6 +536,8 @@ export function shell() {
     depTab(bodyEl);
   } else if (S.tab === 'net') {
     netTab(bodyEl);
+  } else if (S.tab === 'area') {
+    areaTab(bodyEl);
   } else if (S.tab === 'st') {
     stateTab(bodyEl, n, focus);
   } else if (S.tab === 'met') {

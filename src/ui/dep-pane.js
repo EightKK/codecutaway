@@ -2,12 +2,13 @@
 import { KINDS, KIND_NAME, cyclesOf, depModel, dirName, kindOf, nameOf, reach } from './deps.js';
 import { h, num } from './dom.js';
 import { go } from './navigate.js';
+import { save } from './save.js';
 
 export const tag = (u) => {
   const [t, c] = kindOf(u);
   return h('span', { cls: 'kd', style: `--c:var(--k-${c})` }, t);
 };
-const many = (list, row, lim = 30) => {
+export const many = (list, row, lim = 30) => {
   const ul = h('ul', { cls: 'rel' }, list.slice(0, lim).map(row));
   if (list.length > lim) {
     const more = h('li', null, h('button', { cls: 'btn' }, `他 ${num(list.length - lim)} 件を表示`));
@@ -202,3 +203,8 @@ export const dirText = (key) => {
   const [n, m] = dirName(key);
   return m ? `${n}（${m}）` : n;
 };
+
+export function saveCsv(rows, name) {
+  const z = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
+  save(new Blob(['\ufeff' + rows.map((r) => r.map(z).join(',')).join('\r\n')], { type: 'text/csv' }), name);
+}
