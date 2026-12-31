@@ -118,6 +118,11 @@ const policy = [
   "form-action 'none'",
 ].join('; ');
 
+const icon = fs
+  .readFileSync('src/ui/favicon.svg', 'utf8')
+  .replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/>\s+</g, '><');
+
 const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -125,6 +130,7 @@ const html = `<!DOCTYPE html>
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="CodeCutaway ${version}">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,${Buffer.from(icon).toString('base64')}">
 <title>CodeCutaway</title>
 <!--
 CodeCutaway ${version}  Copyright (c) 2026 EightKK  MIT License

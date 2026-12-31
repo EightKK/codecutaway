@@ -635,7 +635,7 @@ function relTable(rx) {
           { cls: 'scr' },
           h(
             'table',
-            { cls: 't' },
+            { cls: 't cols' },
             h(
               'tr',
               null,
@@ -677,7 +677,7 @@ function relTable(rx) {
                       'td',
                       null,
                       [c.pk ? '主キー' : null, c.nn && !c.pk ? 'NOT NULL' : null].filter(Boolean).join('、'),
-                      fk ? [c.pk || c.nn ? '、' : '', '→ ', link('t:' + fk.t, fk.t)] : null,
+                      fk ? h('div', null, '→ ', link('t:' + fk.t, fk.t)) : null,
                       c.df ? h('div', { cls: 'm' }, `既定値 ${c.df}`) : null,
                     ),
               );

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- ブロックの断面に、層が見える図柄 -->
+  <rect width="32" height="32" rx="7" fill="#1b5fab"/>
+  <path d="M16 3 27.5 9.6v12.8L16 29 4.5 22.4V9.6z" fill="#fff"/>
+  <path d="M16 16 27.5 9.6v4.3L16 20.300z" fill="#ffb938"/>
+  <path d="M16 20.3 27.5 13.9v4.3L16 24.600z" fill="#5a9be0"/>
+  <path d="M16 24.6 27.5 18.2v4.200L16 29z" fill="#8fbcec"/>
+</svg>
