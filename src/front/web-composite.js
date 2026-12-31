@@ -109,7 +109,7 @@ function dataTable({ st, x, a, env, el }, n) {
     const inner = under(env, y);
     const facet = inner.find((z) => /^f:facet$/i.test(z.n || '') && z.a.name === 'header');
     const title = b.title ?? b.headerText ?? b.header;
-    const key = b.titleKey && (st.cx.T(b.titleKey) || b.titleKey);
+    const key = b.titleKey && (st.cx.T(b.titleKey, env.q, y) || b.titleKey);
     head.push(
       el(
         'th',

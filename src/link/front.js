@@ -1,4 +1,5 @@
 // 画面のリクエストと API の対応付け。
+import { readLocales } from '../front/locales.js';
 import { isClassic, isLib } from '../front/html.js';
 import { analyzeFront } from '../front/index.js';
 import { analyzeWeb } from '../front/web.js';
@@ -62,7 +63,11 @@ export async function prepareFront(cx) {
       }
     }
   }
-  const W = webFiles.length ? guard('画面', null, () => analyzeWeb({ files: webFiles, conf, msg })) : null;
+  const W = webFiles.length
+    ? guard('画面', null, () =>
+        analyzeWeb({ files: webFiles, conf, msg, views: SE.navs, superOf: (c) => cx.J?.classes.get(c)?.sup }),
+      )
+    : null;
   if (webFiles.length) {
     await tick('HTML・JSP・JavaScript を解析中');
   }
@@ -129,32 +134,9 @@ async function analyzeScreens(fx) {
   } = cx;
 
   await tick('Vue と TypeScript を解析中');
-  const i18n = new Map();
-  const flat = (o, p) => {
-    for (const k in o) {
-      if (o[k] && typeof o[k] === 'object') {
-        flat(o[k], p + k + '.');
-      } else if (typeof o[k] === 'string' && !i18n.has(p + k)) {
-        i18n.set(p + k, o[k]);
-      }
-    }
-  };
-  const loc = by(/(^|\/)(i18n|locales?|lang|messages)\/.*\.json$/).sort(
-    (a, b) => (/(^|\/)ja/.test(b.path) ? 1 : 0) - (/(^|\/)ja/.test(a.path) ? 1 : 0),
-  );
-  for (const f of loc) {
-    const s = f.path.split('/');
-    const inJa = /(^|[/_.-])ja([/_.-]|$)/i.test(f.path);
-    if (!inJa && i18n.size) {
-      continue;
-    }
-    try {
-      const o = JSON.parse(f.text);
-      flat(o, '');
-      void s;
-    } catch {
-      issue('parse', 'JSON を解析できません。', { f: f.path });
-    }
+  const text = readLocales([...frontFiles, ...by(/(^|\/)(i18n|locales?|lang|messages)\/.*\.(json|ya?ml)$/)]);
+  for (const f of text.errors) {
+    issue('parse', '文言のファイルを解析できません。', { f });
   }
   const F = !frontFiles.length
     ? { nodes: [], edges: [], http: [], navs: [], errors: [] }
@@ -165,7 +147,8 @@ async function analyzeScreens(fx) {
           prisma: by(/\.prisma$/),
           defineTables: (l) => ddl.names.defineAll(l),
           libText: lib.tsLib,
-          i18n,
+          i18n: text.all,
+          i18nLocal: text.local,
           conf: cfg,
           onProgress: (s, p) => progress('画面の呼び出しを解析中', p),
         }),

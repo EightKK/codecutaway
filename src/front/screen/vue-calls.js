@@ -145,12 +145,12 @@ export function vueCall(x, n, f) {
     case 'useRoute':
       return { v: x.route };
     case 'useI18n':
-      return { v: i18n(x) };
+      return { v: i18n(x, n) };
     case 't':
     case '$t':
       return {
         v: call(
-          i18n(x).get('t'),
+          i18n(x, n).get('t'),
           n.arguments.map((a) => ev(a, f)),
         ),
       };
@@ -221,11 +221,18 @@ function format(x, msg, arg) {
     }),
   );
 }
-export function i18n(x) {
-  if (x.i18n) {
-    return x.i18n;
+/** vue-i18n の関数。n は呼び出しの式。部品の中で定義した文言がある場合は、その文言を優先する。 */
+export function i18n(x, n) {
+  const own = n && x.cx.i18nIn(n.getSourceFile().fileName);
+  x.i18n ??= new Map();
+  if (!x.i18n.has(own)) {
+    x.i18n.set(own, i18nWith(x, own));
   }
-  const msgs = x.cx.i18n || new Map();
+  return x.i18n.get(own);
+}
+function i18nWith(x, own) {
+  const all = x.cx.i18n || new Map();
+  const msgs = { get: (k) => own?.get(k) ?? all.get(k), has: (k) => !!own?.has(k) || all.has(k) };
   const t = (a) => {
     const k = x.plainRef(a[0]);
     if (typeof k === 'string') {
@@ -246,7 +253,7 @@ export function i18n(x) {
     return typeof v === 'number' ? v.toLocaleString('ja-JP') : v;
   });
   const fn = new Fn(null, null, t);
-  x.i18n = new Obj([
+  return new Obj([
     ['t', fn],
     ['rt', fn],
     ['tm', fn],
@@ -259,5 +266,4 @@ export function i18n(x) {
     ['fallbackLocale', new Ref(() => 'ja')],
     ['messages', new Lazy(() => other('messages'))],
   ]);
-  return x.i18n;
 }

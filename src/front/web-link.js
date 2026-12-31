@@ -31,11 +31,11 @@ export function defineEvents(cx) {
     return (
       fd
         ? fd.lb
-        : label(a.value && !/^(s|stripes|html):(checkbox|radio)/.test(n) ? a.value : '') ||
-          (a.key && T(a.key)) ||
-          label(q.textIn(x)) ||
-          label(a.title || a.alt || a['aria-label'] || '') ||
-          T(a.name) ||
+        : label(a.value && !/^(s|stripes|html):(checkbox|radio)/.test(n) ? a.value : '', q) ||
+          (a.key && T(a.key, q, x)) ||
+          label(q.textIn(x), q) ||
+          label(a.title || a.alt || a['aria-label'] || '', q) ||
+          T(a.name, q) ||
           (() => {
             const im = q.els
               .slice(x.i + 1, x.end)
@@ -476,6 +476,7 @@ export function linkMarkup(cx) {
 
   // ---------- HTML のイベント・フォーム・リンク
   for (const q of P.values()) {
+    cx.now = q;
     for (const x of q.els) {
       if (!x.n) {
         continue;

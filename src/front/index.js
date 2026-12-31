@@ -18,10 +18,11 @@ export function analyzeFront({
   defineTables,
   libText,
   i18n,
+  i18nLocal = new Map(),
   conf = {},
   onProgress = () => {},
 }) {
-  const cx = { files, configs, prisma, defineTables, libText, i18n, conf, onProgress };
+  const cx = { files, configs, prisma, defineTables, libText, i18n, i18nLocal, conf, onProgress };
   loadSources(cx);
   findProjects(cx);
   buildAutoImports(cx);

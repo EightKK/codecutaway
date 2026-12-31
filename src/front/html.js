@@ -36,35 +36,6 @@ export const EV = {
   mouseover: 'マウスオーバー',
 };
 export const base = (p) => p.split('/').pop();
-/** 名前から、表示用の文言を探す。 */
-export function messages(files) {
-  const m = new Map();
-  const un = (s) =>
-    s
-      .replace(/\\u([\da-f]{4})/gi, (z, h) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/\\([:=#! nt])/g, (z, c) => (c === 'n' ? ' ' : c));
-  const l = files
-    .filter(
-      (f) =>
-        /\.properties$/.test(f.path) &&
-        !/(^|\/)(application|log4j|gradle|maven|build|jdbc|db)[^/]*\.properties$/.test(f.path),
-    )
-    .sort(
-      (a, b) =>
-        (/_ja/.test(b.path) ? 2 : /_[a-z]{2}(_[A-Z]{2})?\.p/.test(b.path) ? 0 : 1) -
-        (/_ja/.test(a.path) ? 2 : /_[a-z]{2}(_[A-Z]{2})?\.p/.test(a.path) ? 0 : 1),
-    );
-  for (const f of l) {
-    for (const x of f.text.replace(/\\\n\s*/g, '').split('\n')) {
-      const q = /^\s*([^#!\s:=][^:=\s]*)\s*[:=\s]\s*(.*)$/.exec(x);
-      if (q && !m.has(q[1])) {
-        m.set(q[1], un(q[2]).trim());
-      }
-    }
-  }
-  return m;
-}
-
 /** タグの一覧にする。スクリプトレットと式は、位置を保ったまま置き換える。 */
 export function scanHtml(src, ctx = {}) {
   src = prefixes(isFtl(src) ? fromFtl(src, ctx) : src);
