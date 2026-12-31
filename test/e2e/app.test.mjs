@@ -26,6 +26,7 @@ const VIEWS = [
   ['データ', 'トランザクション'],
   ['データ', '状態遷移'],
   ['品質', '指標'],
+  ['品質', '共通化の候補'],
   ['品質', 'テスト'],
   ['品質', '要確認'],
   ['差分比較'],
@@ -48,7 +49,11 @@ describe('ブラウザーでの操作', () => {
   };
 
   before(async () => {
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+    browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+      // ロケールが未設定の環境では、日本語のファイル名で保存できない
+      env: { ...process.env, LC_ALL: 'C.UTF-8' },
+    });
     page = await newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     // フォルダの選択画面は自動で操作できないため、ファイルの入力欄を使う方法に切り替える
     await page.addInitScript(() => {
@@ -500,6 +505,76 @@ const save = () => fetch('/api/items', { method: 'POST', body: JSON.stringify(fo
 
     await p.click('.side >> text="すべて削除"');
     assert.equal(await p.locator('.ptn').count(), 0);
+    await p.close();
+  });
+
+  it('共通化の候補を表示し、候補と解析結果の全体を AI 向けに出力する', async () => {
+    const total = (name, low) =>
+      `def ${name}(rows):\n    total = 0\n    for row in rows:\n        if row.price > ${low}:\n            total += row.price * row.count\n    return round(total, 2)\n`;
+    const p = await openWith([
+      [
+        'repo',
+        {
+          app: {
+            'models.py':
+              'from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column\nclass Base(DeclarativeBase):\n    pass\nclass Order(Base):\n    __tablename__ = "orders"\n    id: Mapped[int] = mapped_column(primary_key=True)\n    status: Mapped[str]\n    reason: Mapped[str]\n',
+            'main.py':
+              'from fastapi import FastAPI\nfrom sqlalchemy.orm import Session\nfrom app import order, batch\napp = FastAPI()\n@app.post("/orders/{order_id}/cancel")\ndef cancel(order_id: int, session: Session):\n    order.cancel(session, order_id)\n@app.post("/orders/{order_id}/expire")\ndef expire(order_id: int, session: Session):\n    batch.expire(session, order_id)\n',
+            'order.py': `from sqlalchemy.orm import Session\nfrom app.models import Order\ndef cancel(session: Session, order_id: int):\n    order = session.get(Order, order_id)\n    if order.status == "RECEIVED":\n        order.status = "CANCELLED"\n        order.reason = "none"\n${total('order_total', 0)}`,
+            'batch.py': `from sqlalchemy.orm import Session\nfrom app.models import Order\ndef expire(session: Session, order_id: int):\n    target = session.get(Order, order_id)\n    target.status = "CANCELLED"\n    target.reason = "none"\n${total('batch_total', 100)}`,
+          },
+        },
+      ],
+    ]);
+    await analyze(p);
+    await p.click('header .tabs >> text="品質"');
+    await p.click('.subbar .tabs >> text="共通化の候補"');
+    await p.click('.dup >> text="batch.batch_total ほか 1 件"');
+    assert.match(await p.innerText('.dup tbody'), /値・呼び出し先が異なる\s+2\s+6\s+6/);
+    assert.match(await p.innerText('.detail'), /相違点[\s\S]*値\s+100\s+0/);
+
+    await p.click('.bar >> text="更新内容（1）"');
+    await p.click('.dup >> text="orders の更新"');
+    assert.deepEqual(
+      await p.$$eval('.detail tr.df', (l) => l.map((e) => e.innerText.split('\t').map((x) => x.trim()))),
+      [['条件', 'なし', 'orders.status = 「RECEIVED」']],
+    );
+
+    const output = async () => {
+      await p.waitForFunction(() => /^[\d,]+ 文字/.test(document.querySelector('dialog [role="status"]').textContent));
+      return p.inputValue('dialog textarea');
+    };
+    await p.click('.detail >> text="AI向けの出力"');
+    const item = await output();
+    assert.match(item, /^次の重複した処理を共通化する案[\s\S]*# 共通化の候補：orders の更新/);
+    assert.match(item, /\| 2 \| order\.cancel \| app\/order\.py:6 \|.*「RECEIVED」/);
+    assert.match(item, /```python\ndef expire[\s\S]*```python\ndef cancel/);
+    await p.uncheck('dialog >> text="ソースコードを含める"');
+    assert.doesNotMatch(await output(), /```/);
+    await p.click('dialog >> text="閉じる"');
+
+    await p.click('header >> text="AI向けの出力（全体）"');
+    const all = await output();
+    assert.match(all, /^次の解析結果をもとに、リファクタリング/);
+    assert.match(all, /## 共通化の候補（2 件）[\s\S]*候補 1：orders の更新[\s\S]*候補 2：batch\.batch_total/);
+    assert.doesNotMatch(all, /## テーブル定義|undefined|NaN|\[object/);
+    // 依頼文に合わせて、出力する内容を変更する
+    await p.selectOption('dialog select', 'doc');
+    const doc = await output();
+    assert.match(doc, /\| POST \/orders\/\{order_id\}\/cancel \|.*orders（RU）/);
+    assert.match(doc, /## テーブル定義（1 件）/);
+    assert.doesNotMatch(doc, /## 共通化の候補/);
+    const [download] = await Promise.all([p.waitForEvent('download'), p.click('dialog >> text="保存"')]);
+    assert.equal(download.suggestedFilename(), 'repo_解析結果.md');
+    assert.equal(fs.readFileSync(await download.path(), 'utf8'), doc);
+
+    // 上限を超える場合は、省略した件数を示す
+    const short = await p.evaluate(() =>
+      window.__codecutaway.aiAllText({ ask: '', p: { api: 1, tbl: 1, dup: 1 }, src: true, max: 1500 }, () => true),
+    );
+    assert.ok(short.text.length <= 1500 + 200, String(short.text.length));
+    assert.ok(short.drop.length > 0);
+    assert.match(short.text, /文字数の上限を超えるため、\d+ 件を省略しました。/);
     await p.close();
   });
 

@@ -3235,3 +3235,31 @@ dialog.lic pre {
 .scs select {
   max-width: 100%;
 }
+
+/* 共通化の候補 */
+.cw .dup td.n {
+  width: 84px;
+}
+.cw .dup thead th:nth-child(5) {
+  width: 150px;
+}
+.dep details {
+  margin-bottom: 8px;
+}
+.dep summary {
+  cursor: pointer;
+}
+.dps {
+  margin: 4px 0 0;
+  padding: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  background: var(--pane2);
+  font: 12px/1.5 var(--mono);
+}
+table.t tr.df th,
+table.t tr.df td {
+  background: var(--warnb);
+}

@@ -181,7 +181,7 @@ export function testsOf(id, m = '') {
   return r;
 }
 
-const isTrivial = (n) => n.x || n.ab || /コンストラクタ(\(|$)|static初期化$/.test(n.n);
+export const isTrivial = (n) => n.x || n.ab || /コンストラクタ(\(|$)|static初期化$/.test(n.n);
 const UNITS = {
   api: ['API', (n) => n.k === 'api' && !n.xt && !n.nt],
   method: ['サーバー側のメソッド', (n) => n.k === 'method' && !isTrivial(n) && n.ly !== 'client'],

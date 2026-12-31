@@ -328,7 +328,7 @@ const WARN = {
 const roots = () =>
   G.r.nodes.filter((n) => (n.k === 'api' || (n.k === 'method' && n.en)) && timeline(n.id).items.length);
 /** 順序が逆の組み合わせ。 */
-function reversed() {
+export function reversed() {
   if (G.rev) {
     return G.rev;
   }
