@@ -393,7 +393,7 @@ describe('ブラウザーでの操作', () => {
     await p.close();
   });
 
-  it('Git の差分から、影響を受ける画面と、確認が必要な変更を表示する', async () => {
+  it('Git・SVN・CVS の差分から、影響を受ける画面と、確認が必要な変更を表示する', async () => {
     const files = {
       'vite.config.js': 'export default {}\n',
       'settings.yml': 'rate: 2\n',
@@ -413,18 +413,24 @@ describe('ブラウザーでの操作', () => {
     assert.doesNotMatch(await side(), /null|undefined/);
 
     const apply = async (text) => {
-      await p.click('text="Git の差分から追加"');
+      await p.click('text="Git・SVN・CVS の差分から追加"');
       await p.setInputFiles('#difffile', { name: 'a.diff', mimeType: 'text/plain', buffer: Buffer.from(text) });
-      await p.waitForFunction((n) => document.querySelector('.gdt').value.length === n, text.length);
+      await p.waitForFunction((n) => document.querySelector('.ptt').value.length === n, text.length);
       await p.click('dialog >> text="対象を追加"');
     };
+    await p.click('text="Git・SVN・CVS の差分から追加"');
+    assert.match(await p.innerText('.ptc'), /git diff /);
+    await p.click('dialog >> text="SVN"');
+    assert.match(await p.innerText('.ptc'), /svn diff /);
+    await p.click('dialog >> text="戻る"');
+
     await apply('差分ではない文字列');
     await p.waitForSelector('dialog .err >> text=/差分を読み取れません/');
     await p.click('dialog >> text="戻る"');
 
     // 対応付けられない変更だけの場合も、内容を表示する
     await apply(diff('settings.yml', files['settings.yml'], ['2', '1']));
-    await p.waitForSelector('.gdn');
+    await p.waitForSelector('.ptn');
     assert.match(await p.innerText('.center'), /確認が必要な変更（1）[\s\S]*settings\.yml:1[\s\S]*rate: 2/);
 
     await apply(
@@ -432,17 +438,24 @@ describe('ブラウザーでの操作', () => {
         diff('settings.yml', files['settings.yml'], ['2', '1']) +
         diff('README.md', '# 説明\n', ['説明', '概要']),
     );
-    await p.waitForSelector('.gdn >> text=/ファイル 3 件/');
+    await p.waitForSelector('.ptn >> text=/ファイル 3 件/');
     assert.match(await side(), /調査の対象（1）[\s\S]*対象を 1 件追加しました。[\s\S]*画像など 1 件[\s\S]*load/);
     assert.match(await p.innerText('.iw'), /Lot[\s\S]*クリック「検索」/);
-    await p.click('.gdn .lnk');
+    await p.click('.ptn .lnk');
     assert.match(await p.innerText('.iw'), /settings\.yml:1[\s\S]*rate: 2/);
     const [download] = await Promise.all([p.waitForEvent('download'), p.click('text="CSV出力"')]);
     assert.match(fs.readFileSync(await download.path(), 'utf8'), /"settings\.yml","1","rate: 2"/);
     assert.match(await p.evaluate(() => window.__codecutaway.G.impMd()), /## 確認が必要な変更/);
 
+    // SVN の差分も、同じ手順で追加する
     await p.click('.side >> text="すべて削除"');
-    assert.equal(await p.locator('.gdn').count(), 0);
+    await apply(
+      "Index: src/api.js\n===\n--- src/api.js\t(revision 1)\n+++ src/api.js\t(working copy)\n@@ -1,3 +1,3 @@\n export function load() {\n-  return fetch('/api/lot')\n+  return fetch('/api/lots')\n }\n",
+    );
+    await p.waitForSelector('.ptn >> text=/対象を 1 件追加しました/');
+
+    await p.click('.side >> text="すべて削除"');
+    assert.equal(await p.locator('.ptn').count(), 0);
     await p.close();
   });
 

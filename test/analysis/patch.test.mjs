@@ -1,10 +1,10 @@
-// Git の差分の読み取りと、変更箇所と要素の対応付け。
+// Git・SVN・CVS の差分の読み取りと、変更箇所と要素の対応付け。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { applyDiff, decodeDiff, parseDiff } from '../../src/ui/git-diff.js';
-import { mapDiff } from '../../src/ui/git-map.js';
+import { applyDiff, decodeDiff, parseDiff } from '../../src/ui/patch.js';
+import { mapDiff } from '../../src/ui/patch-map.js';
 import { index, setG } from '../../src/ui/model.js';
 import { withoutSource } from '../../src/ui/strip.js';
 import { ROOT, analyzeFiles, analyzeFolder } from '../analyze.mjs';
@@ -79,6 +79,192 @@ describe('Git の差分の読み取り', () => {
   });
 });
 
+const LINE = '='.repeat(67);
+const NOW = 'package a;\n/** $Id: A.java,v 1.2 2026/12/31 03:29:20 root Exp $ */\nclass A {\n    int f = 2;\n}\n';
+const OLD = 'package a;\n/** $Id$ */\nclass A {\n    int f = 1;\n}\n';
+const HUNK = (id) => `@@ -1,5 +1,5 @@
+ package a;
+ /** $Id${id}$ */
+ class A {
+-    int f = 1;
++    int f = 2;
+ }
+`;
+/** Subversion 1.14 の svn diff の出力。 */
+const SVN = `Index: logo.bin
+${LINE}
+Cannot display: file marked as a binary type.
+svn:mime-type = application/octet-stream
+Index: src/A.java
+${LINE}
+--- src/A.java\t(revision 1)
++++ src/A.java\t(working copy)
+${HUNK('')}
+Property changes on: src/A.java
+${'_'.repeat(67)}
+Added: svn:eol-style
+## -0,0 +1 ##
++native
+\\ No newline at end of property
+Index: src/b c.ts
+${LINE}
+--- src/b c.ts\t(revision 1)
++++ src/b c.ts\t(working copy)
+@@ -1 +1,2 @@
+-x
++y
++z
+Index: src/gone.sql
+${LINE}
+--- src/gone.sql\t(revision 1)
++++ src/gone.sql\t(nonexistent)
+@@ -1 +0,0 @@
+-gone
+Index: src/new.ts
+${LINE}
+--- src/new.ts\t(nonexistent)
++++ src/new.ts\t(working copy)
+@@ -0,0 +1,2 @@
++n1
++n2
+`;
+const cvsHead = (path, options) => `Index: ${path}
+${LINE}
+RCS file: /cvs/repo/mod/${path},v
+retrieving revision 1.1
+diff ${options}-r1.1 ${path.split('/').pop()}
+`;
+const CVS_ID = ': A.java,v 1.2 2026/12/31 03:29:20 root Exp ';
+/** CVS 1.12 の cvs diff -u -N の出力。 */
+const CVS_U = `? untracked.txt
+${cvsHead('logo.bin', '-u ')}Binary files /tmp/cvszzjFaI and logo.bin differ
+${cvsHead('src/A.java', '-u ')}--- src/A.java\t31 Dec 2026 03:29:20 -0000\t1.1
++++ src/A.java\t31 Dec 2026 03:29:21 -0000
+${HUNK(CVS_ID)}${cvsHead('src/b c.ts', '-u ')}--- b c.ts\t31 Dec 2026 03:29:20 -0000\t1.1
++++ b c.ts\t31 Dec 2026 03:29:21 -0000
+@@ -1 +1,2 @@
+-x
++y
++z
+Index: src/gone.sql
+${LINE}
+RCS file: src/gone.sql
+diff -N src/gone.sql
+--- src/gone.sql\t31 Dec 2026 03:29:20 -0000\t1.1
++++ /dev/null\t1 Jan 1970 00:00:00 -0000
+@@ -1 +0,0 @@
+-gone
+Index: src/new.ts
+${LINE}
+RCS file: src/new.ts
+diff -N src/new.ts
+--- /dev/null\t1 Jan 1970 00:00:00 -0000
++++ src/new.ts\t31 Dec 2026 03:29:21 -0000
+@@ -0,0 +1,2 @@
++n1
++n2
+`;
+/** cvs diff -N の、既定の形式の出力。 */
+const CVS_N = `${cvsHead('logo.bin', '')}Binary files /tmp/cvs5z3Zys and logo.bin differ
+${cvsHead('src/A.java', '')}4c4
+<     int f = 1;
+---
+>     int f = 2;
+${cvsHead('src/b c.ts', '')}1c1,2
+< x
+---
+> y
+> z
+Index: src/gone.sql
+${LINE}
+RCS file: src/gone.sql
+diff -N src/gone.sql
+1d0
+< gone
+Index: src/new.ts
+${LINE}
+RCS file: src/new.ts
+diff -N src/new.ts
+0a1,2
+> n1
+> n2
+`;
+
+describe('SVN・CVS の差分の読み取り', () => {
+  const bytes = (s) => new TextEncoder().encode(s);
+  const load = (s) => parseDiff(decodeDiff(typeof s === 'string' ? bytes(s) : s));
+  // svn diff --git では、「Index:」の後に「diff --git」の行がある
+  const SVN_GIT = SVN.replace(
+    /^(Index: (src\/A\.java)\n=+\n)--- (.*)\n\+\+\+ (.*)/m,
+    '$1diff --git a/$2 b/$2\n--- a/$3\n+++ b/$4',
+  );
+
+  for (const [name, text] of Object.entries({
+    'svn diff': SVN,
+    'svn diff --git': SVN_GIT,
+    'cvs diff -u -N': CVS_U,
+    'cvs diff -N': CVS_N,
+    改行コードが異なる場合: SVN.replace(/\n/g, '\r\n'),
+  })) {
+    it(`パスと変更前後の内容を求める（${name}）`, () => {
+      const l = load(text);
+      assert.deepEqual(
+        l.map((f) => [f.from, f.to]),
+        [
+          ['logo.bin', 'logo.bin'],
+          ['src/A.java', 'src/A.java'],
+          ['src/b c.ts', 'src/b c.ts'],
+          ['src/gone.sql', null],
+          [null, 'src/new.ts'],
+        ],
+      );
+      assert.deepEqual([l[0].bin, l.some((f) => f.broken)], [true, false]);
+      const d = applyDiff(l[1], NOW);
+      assert.equal(d.old, OLD);
+      assert.deepEqual(d.blocks, [{ a: [4, 5], b: [4, 5] }]);
+      assert.equal(applyDiff(l[2], 'y\nz\n').old, 'x\n');
+      assert.equal(applyDiff(l[4]).now, 'n1\nn2');
+      assert.equal(applyDiff(l[1], NOW.replace('f = 2', 'f = 3')), null);
+    });
+  }
+
+  it('cvs diff の既定の形式で、行の追加と削除の位置を求める', () => {
+    const [f] = load(`${cvsHead('a.ts', '')}1a2,3\n> b\n> c\n4,5d5\n< e\n< f\n`);
+    const d = applyDiff(f, 'a\nb\nc\nd\nx\ng\n');
+    assert.equal(d.old, 'a\nd\nx\ne\nf\ng\n');
+    assert.deepEqual(d.blocks, [
+      { a: [2, 2], b: [2, 4] },
+      { a: [4, 6], b: [6, 6] },
+    ]);
+    assert.equal(load(`${cvsHead('a.ts', '')}1c1\n< a\n---\n`)[0].broken, true);
+  });
+
+  it('見出しと変更の内容で、文字コードが異なる差分を読み取る', () => {
+    // 日本語版の Windows では、「(リビジョン 1)」が Shift_JIS になる
+    const revision = [0x83, 0x8a, 0x83, 0x72, 0x83, 0x57, 0x83, 0x87, 0x83, 0x93];
+    const [f] = load(
+      new Uint8Array([
+        ...bytes(`Index: a.sql\n${LINE}\n--- a.sql\t(`),
+        ...revision,
+        ...bytes(' 1)\n+++ a.sql\t(working copy)\n@@ -1 +1 @@\n-在庫\n+出荷\n\n'),
+        ...revision,
+        ...bytes(`: a.sql\n${'_'.repeat(67)}\n`),
+      ]),
+    );
+    assert.ok(applyDiff(f, '出荷\n'));
+  });
+
+  it('Eclipse のプロジェクトと、Windows の区切り文字を含むパスを読み取る', () => {
+    const l = load(
+      `### Eclipse Workspace Patch 1.0\n#P web\n${cvsHead('src/a.ts', '')}1c1\n< a\n---\n> b\n#P api\nIndex: src\\b.ts\n${LINE}\n`,
+    );
+    assert.deepEqual(
+      l.map((f) => f.to),
+      ['web/src/a.ts', 'api/src/b.ts'],
+    );
+  });
+});
+
 const read = (dir) =>
   Object.fromEntries(
     fs
@@ -112,7 +298,7 @@ const BACK = 'backend/src/main/java/example/order/';
 const WEB = 'frontend/src/';
 const short = (id) => id.replace(/^j:example\/order\//, '').replace(/\(.*/, '');
 
-describe('Git の差分と要素の対応付け（Java・Vue・MyBatis）', async () => {
+describe('差分と要素の対応付け（Java・Vue・MyBatis）', async () => {
   const dir = 'examples/order-management';
   const map = mapper(await analyzeFolder(dir), read(dir));
   const ids = (old, o) => {
@@ -245,7 +431,7 @@ describe('Git の差分と要素の対応付け（Java・Vue・MyBatis）', asyn
   const G0 = await analyzeFolder(dir);
 });
 
-describe('Git の差分と要素の対応付け（SQL・Python・MyBatis の共通の SQL）', async () => {
+describe('差分と要素の対応付け（SQL・Python・MyBatis の共通の SQL）', async () => {
   const run = async (now, old) => {
     const r = await analyzeFiles(Object.entries(now).map(([p, text]) => ({ path: p, text })));
     return mapper(r, now)(old);
@@ -359,7 +545,7 @@ describe('Git の差分と要素の対応付け（SQL・Python・MyBatis の共�
   });
 });
 
-describe('Git の差分と要素の対応付け（解析の範囲）', () => {
+describe('差分と要素の対応付け（解析の範囲）', () => {
   const files = { 'db/schema.sql': 'CREATE TABLE lot (\n  id int,\n  qty int\n);\n' };
   const diff = () =>
     decodeDiff(
@@ -389,5 +575,25 @@ describe('Git の差分と要素の対応付け（解析の範囲）', () => {
     setG(index(r));
     const m = mapDiff(diff());
     assert.deepEqual([m.targets, m.checked], [['k:lot.qty'], false]);
+  });
+
+  it('SVN・CVS の差分を対応付ける', async () => {
+    const sql = '-- $Id: lot.sql 10 2026-12-31 root $\nCREATE TABLE lot (\n  id int,\n  qty int\n);\n';
+    setG(index(await analyze({ 'db/lot.sql': sql })));
+    const hunk = '@@ -1,5 +1,5 @@\n -- $Id$\n CREATE TABLE lot (\n   id int,\n-  qty text\n+  qty int\n );\n';
+    const svn = `Index: C:/work/app/db/lot.sql\n${LINE}\n--- C:/work/app/db/lot.sql\t(revision 9)\n+++ C:/work/app/db/lot.sql\t(working copy)\n${hunk}`;
+    for (const text of [svn, `${cvsHead('db/lot.sql', '')}4c4\n<   qty text\n---\n>   qty int\n`]) {
+      const r = mapDiff(text);
+      assert.deepEqual([r.targets, r.rows], [['k:lot.qty'], []]);
+    }
+  });
+
+  it('コンテキスト形式の差分は、対応していないことを示す', async () => {
+    setG(index(await analyze(files)));
+    const r = mapDiff(
+      `${cvsHead('db/schema.sql', '-c ')}*** db/schema.sql\t1\n--- db/schema.sql\t2\n***************\n*** 1 ****\n! a\n--- 1 ----\n! b\n`,
+    );
+    assert.deepEqual(r.targets, []);
+    assert.match(r.rows[0].m, /コンテキスト形式/);
   });
 });

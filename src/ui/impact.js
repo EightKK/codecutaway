@@ -1,7 +1,7 @@
 // 影響調査。変更する要素を複数指定し、影響を受ける画面・操作・API を一覧にする。
 import { crud, detail } from './detail.js';
 import { h, num } from './dom.js';
-import { gitDialog, gitOut, gitTable, skipText } from './git-dialog.js';
+import { patchDialog, patchOut, patchTable, skipText } from './patch-dialog.js';
 import { badge, both, jp, kd, sub, title } from './kinds.js';
 import { layout } from './layout.js';
 import { G, S, closure, members } from './model.js';
@@ -280,14 +280,14 @@ function impTargets(ix) {
         {
           cls: 'btn',
           onclick: () =>
-            gitDialog((r) => {
-              G.git = { ...r, added: addTargets(r.targets) };
-              q.v = r.targets.length ? 'page' : 'git';
+            patchDialog((r) => {
+              G.patch = { ...r, added: addTargets(r.targets) };
+              q.v = r.targets.length ? 'page' : 'patch';
               q.f = '';
               re();
             }),
         },
-        'Git の差分から追加',
+        'Git・SVN・CVS の差分から追加',
       ),
       cur && !ts.some((t) => t.id === cur.id)
         ? h(
@@ -323,7 +323,7 @@ function impTargets(ix) {
               cls: 'btn',
               onclick: () => {
                 targets().length = 0;
-                G.git = null;
+                G.patch = null;
                 set();
               },
             },
@@ -331,7 +331,7 @@ function impTargets(ix) {
           )
         : null,
     ),
-    ...(G.git ? [gitNote({ q, re })] : []),
+    ...(G.patch ? [patchNote({ q, re })] : []),
     h(
       'div',
       { cls: 'list' },
@@ -384,15 +384,15 @@ function impTargets(ix) {
 }
 
 /** 差分を対応付けた結果の概要。 */
-function gitNote({ q, re }) {
-  const { files, targets: ids, added, rows, checked } = G.git;
+function patchNote({ q, re }) {
+  const { files, targets: ids, added, rows, checked } = G.patch;
   return h(
     'div',
-    { cls: 'gdn sub', role: 'status' },
+    { cls: 'ptn sub', role: 'status' },
     h(
       'div',
       null,
-      `Git の差分（ファイル ${num(files)} 件）から、対象を ${num(added)} 件追加しました。`,
+      `差分（ファイル ${num(files)} 件）から、対象を ${num(added)} 件追加しました。`,
       ids.length > added ? `${num(ids.length - added)} 件は追加済みです。` : '',
     ),
     rows.length
@@ -401,14 +401,14 @@ function gitNote({ q, re }) {
           {
             cls: 'lnk',
             onclick: () => {
-              q.v = 'git';
+              q.v = 'patch';
               re();
             },
           },
           `確認が必要な変更が ${num(rows.length)} 件あります。`,
         )
       : null,
-    h('div', null, skipText(G.git)),
+    h('div', null, skipText(G.patch)),
     checked ? null : h('div', null, '解析結果にソースコードがないため、差分とソースが一致することを確認していません。'),
   );
 }
@@ -439,12 +439,12 @@ function impRows(ix) {
         h(
           'p',
           null,
-          '「Git の差分から追加」を選択すると、git diff の出力から、変更した要素をまとめて追加できます。差分比較を行った後は、差分比較で見つかった要素も追加できます。',
+          '「Git・SVN・CVS の差分から追加」を選択すると、git diff などの出力から、変更した要素をまとめて追加できます。差分比較を行った後は、差分比較で見つかった要素も追加できます。',
         ),
-        G.git?.rows.length
+        G.patch?.rows.length
           ? [
-              h('h2', null, `確認が必要な変更（${num(G.git.rows.length)}）`),
-              h('div', { cls: 'cw uw iw' }, gitTable(G.git.rows, addUsers(ix))),
+              h('h2', null, `確認が必要な変更（${num(G.patch.rows.length)}）`),
+              h('div', { cls: 'cw uw iw' }, patchTable(G.patch.rows, addUsers(ix))),
             ]
           : null,
       ),
@@ -517,12 +517,12 @@ function impRows(ix) {
       n: null,
     },
     test: { t: '実行するテスト', rows: () => testRows().filter((r) => okF(r.t.n, r.t.d, r.t.f, r.t.fw)), n: null },
-    ...(G.git?.rows.length
+    ...(G.patch?.rows.length
       ? {
-          git: {
+          patch: {
             t: '確認が必要な変更',
-            rows: () => G.git.rows.filter((r) => okF(r.f, r.t, r.m, ...(r.users || []).map((u) => u.id))),
-            n: G.git.rows.length,
+            rows: () => G.patch.rows.filter((r) => okF(r.f, r.t, r.m, ...(r.users || []).map((u) => u.id))),
+            n: G.patch.rows.length,
           },
         }
       : {}),
@@ -689,8 +689,8 @@ function impDraw(ix) {
           ),
         ),
       );
-    } else if (q.v === 'git') {
-      wrap.replaceChildren(gitTable(L, addUsers(ix)));
+    } else if (q.v === 'patch') {
+      wrap.replaceChildren(patchTable(L, addUsers(ix)));
     } else if (q.v === 'data') {
       wrap.replaceChildren(
         h(
@@ -779,8 +779,8 @@ function impOutput(ix) {
   /** 出力する表。[見出し, 行] */
   const out = (k) => {
     const l = V[k].rows();
-    if (k === 'git') {
-      return gitOut(l);
+    if (k === 'patch') {
+      return patchOut(l);
     }
     return k === 'page'
       ? [
@@ -861,7 +861,7 @@ function impOutput(ix) {
         }),
       ),
     ];
-    for (const k of ['page', 'api', 'job', ...(q.v === 'test' ? ['test'] : []), ...(V.git ? ['git'] : [])]) {
+    for (const k of ['page', 'api', 'job', ...(q.v === 'test' ? ['test'] : []), ...(V.patch ? ['patch'] : [])]) {
       const [H, B] = out(k);
       if (B.length) {
         o.push('', `## ${V[k].t}`, '', T(H, B));

@@ -1,4 +1,4 @@
-// Git の差分の対応付けに使用する、ソースコードの読み取り。コメント・import・アノテーション・SQL の文の範囲を求める。
+// Git・SVN・CVS の差分の対応付けに使用する、ソースコードの読み取り。コメント・import・アノテーション・SQL の文の範囲を求める。
 import { PY, REGEX, STR, gap } from './code-text.js';
 
 export const SQL = /\.(sql|ddl|db2|pks|pkb|prc|trg)$/i;

@@ -1,7 +1,7 @@
-// Git の差分の変更箇所を、解析結果の要素に対応付ける。
+// Git・SVN・CVS の差分の変更箇所を、解析結果の要素に対応付ける。
 import { want } from '../common/filter.js';
-import { applyDiff, parseDiff } from './git-diff.js';
-import { SQL, Text, declared } from './git-text.js';
+import { applyDiff, parseDiff } from './patch.js';
+import { SQL, Text, declared } from './patch-text.js';
 import { G, closure } from './model.js';
 
 /** 影響調査の対象にしないファイル（文書、スタイル、画像など）。 */
@@ -97,6 +97,10 @@ function mapFile(cx, f) {
   }
   if (f.combined) {
     row('マージの差分には対応していません。マージ前のブランチとの差分を使用してください。');
+    return;
+  }
+  if (f.context) {
+    row('コンテキスト形式の差分には対応していません。-c を -u に変更して、差分を作成し直してください。');
     return;
   }
   if (!f.to) {

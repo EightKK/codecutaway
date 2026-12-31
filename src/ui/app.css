@@ -1959,19 +1959,19 @@ dialog.aid {
 .aid .act {
   align-items: center;
 }
-.aix.gdt {
+.aix.ptt {
   height: 34vh;
 }
-.gd p {
+.ptd p {
   margin: 6px 0;
 }
-.gdc {
+.ptc {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.gdc code {
+.ptc code {
   font: 12px/1.5 var(--mono);
   padding: 4px 8px;
   border: 1px solid var(--line);
@@ -1986,7 +1986,7 @@ dialog.aid {
 .sw.imv button {
   white-space: nowrap;
 }
-.gdn {
+.ptn {
   padding: 0 12px 8px;
   font-size: 12px;
   line-height: 1.6;

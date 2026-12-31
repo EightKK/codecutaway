@@ -1,25 +1,42 @@
-// 影響調査に、Git の差分で変更した要素を追加する画面。
+// 影響調査に、Git・SVN・CVS の差分で変更した要素を追加する画面。
 import { h, num } from './dom.js';
-import { decodeDiff } from './git-diff.js';
-import { mapDiff } from './git-map.js';
+import { decodeDiff } from './patch.js';
+import { mapDiff } from './patch-map.js';
 import { title } from './kinds.js';
-import { G } from './model.js';
+import { G, S } from './model.js';
 import { sel } from './navigate.js';
 import { copyText } from './tests.js';
 
-const COMMAND = 'git diff --merge-base main --output=changes.diff';
+/** 差分を作成するコマンドと説明。 */
+const TOOLS = {
+  git: [
+    'Git',
+    'git diff --merge-base main --output=changes.diff',
+    'リポジトリのフォルダで実行します。main は、比較するブランチの名前に置き換えてください。コミットしていない変更も含みます。追加したファイルを含めるには、先に git add を実行してください。',
+  ],
+  svn: [
+    'SVN',
+    'svn diff > changes.diff',
+    '作業コピーのフォルダで実行します。コミットしていない変更が対象です。以前のリビジョンと比較する場合は、「svn diff -r 123」のように番号を指定してください。追加したファイルを含めるには、先に svn add を実行してください。Windows では、PowerShell ではなくコマンドプロンプトで実行してください。',
+  ],
+  cvs: [
+    'CVS',
+    'cvs diff -u -N > changes.diff',
+    '作業フォルダで実行します。コミットしていない変更が対象です。以前の版と比較する場合は、「cvs diff -u -N -r タグ名」のように指定してください。追加したファイルを含めるには、先に cvs add を実行してください。Windows では、PowerShell ではなくコマンドプロンプトで実行してください。',
+  ],
+};
 
 /** 差分の指定。done には、対応付けの結果を渡す。 */
-export function gitDialog(done) {
+export function patchDialog(done) {
   const err = h('p', { cls: 'err', role: 'alert', hidden: true });
   const say = (m) => {
     err.textContent = m;
     err.hidden = !m;
   };
   const ta = h('textarea', {
-    cls: 'aix gdt',
-    'aria-label': 'Git の差分',
-    placeholder: 'git diff の出力を貼り付けるか、ファイルをドラッグしてください。',
+    cls: 'aix ptt',
+    'aria-label': '差分',
+    placeholder: 'git diff・svn diff・cvs diff の出力を貼り付けるか、ファイルをドラッグしてください。',
     spellcheck: 'false',
     oninput: () => say(''),
   });
@@ -65,7 +82,7 @@ export function gitDialog(done) {
       try {
         const r = mapDiff(ta.value);
         if (!r.files) {
-          say('差分を読み取れません。git diff の出力を、省略せずに指定してください。');
+          say('差分を読み取れません。git diff・svn diff・cvs diff -u の出力を、省略せずに指定してください。');
         } else if (!r.targets.length && !r.rows.length) {
           say(`影響調査の対象になる変更はありません。${skipText(r)}`);
         } else {
@@ -79,22 +96,53 @@ export function gitDialog(done) {
       b.disabled = false;
     }, 20);
   };
-  const cp = h('button', { cls: 'btn', onclick: () => copyText(COMMAND, cp, 'コマンドをコピー') }, 'コマンドをコピー');
+  const how = h('div');
+  const showHow = () => {
+    const [, command, note] = TOOLS[(S.vcs ??= 'git')];
+    const cp = h(
+      'button',
+      { cls: 'btn', onclick: () => copyText(command, cp, 'コマンドをコピー') },
+      'コマンドをコピー',
+    );
+    how.replaceChildren(
+      h(
+        'div',
+        { cls: 'ptc' },
+        h(
+          'span',
+          { cls: 'sw', role: 'group', 'aria-label': 'バージョン管理の種類' },
+          Object.entries(TOOLS).map(([k, [t]]) =>
+            h(
+              'button',
+              {
+                'aria-pressed': S.vcs === k ? 'true' : 'false',
+                onclick: () => {
+                  S.vcs = k;
+                  showHow();
+                  how.querySelector('[aria-pressed="true"]').focus();
+                },
+              },
+              t,
+            ),
+          ),
+        ),
+        h('code', null, command),
+        cp,
+      ),
+      h('p', { cls: 'sub' }, note),
+    );
+  };
+  showHow();
   const d = h(
     'dialog',
-    { cls: 'aid gd' },
-    h('h2', null, 'Git の差分から追加'),
+    { cls: 'aid ptd' },
+    h('h2', null, 'Git・SVN・CVS の差分から追加'),
     h(
       'p',
       { cls: 'sub' },
       '変更した行を含むメソッド・SQL・画面・テーブルなどを、調査の対象に追加します。差分の変更後と同じ状態のソースを解析しておいてください。差分は外部に送信しません。',
     ),
-    h('div', { cls: 'gdc' }, h('code', null, COMMAND), cp),
-    h(
-      'p',
-      { cls: 'sub' },
-      'リポジトリのフォルダで実行します。main は、比較するブランチの名前に置き換えてください。コミットしていない変更も含みます。追加したファイルを含めるには、先に git add を実行してください。',
-    ),
+    how,
     ta,
     file,
     err,
@@ -134,7 +182,7 @@ const nameOf = (u) =>
 const userName = (u) => (u.id.startsWith('f:') ? u.f.split('/').pop() : nameOf(u));
 
 /** 確認が必要な変更の表。add は、参照しているクラス・ファイルを対象に追加する処理。 */
-export function gitTable(rows, add) {
+export function patchTable(rows, add) {
   return h(
     'table',
     null,
@@ -190,7 +238,7 @@ export function gitTable(rows, add) {
 }
 
 /** 出力する表。[見出し, 行] */
-export const gitOut = (rows) => [
+export const patchOut = (rows) => [
   ['ファイル', '行', '変更の内容', '確認する内容', '参照しているクラス・ファイル'],
   rows.map((r) => [
     r.f,
