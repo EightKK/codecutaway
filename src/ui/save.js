@@ -1,6 +1,7 @@
 // 解析結果の保存。
 import { PRISTINE, h } from './dom.js';
 import { G } from './model.js';
+import { withoutSource } from './strip.js';
 
 // ---------- 保存 ----------
 export function save(blob, name) {
@@ -41,6 +42,11 @@ export function saveDialog() {
     ),
     h('label', null, c, ' ソースコードを含める'),
     h(
+      'p',
+      { cls: 'sub' },
+      '選択を解除すると、ソースコードのほかに、SQL とコメントも除きます。メソッドの宣言、条件、値、テーブルの論理名などの解析結果は含まれます。',
+    ),
+    h(
       'div',
       { cls: 'act' },
       h('button', { cls: 'btn', onclick: () => d.close() }, '戻る'),
@@ -50,7 +56,7 @@ export function saveDialog() {
           cls: 'btn pri',
           onclick: async (e) => {
             e.target.disabled = true;
-            const r = c.checked ? G.r : { ...G.r, files: {} };
+            const r = c.checked ? G.r : withoutSource(G.r);
             save(new Blob([await embed(r)], { type: 'text/html' }), `${G.r.name}_CodeCutaway.html`);
             d.close();
           },

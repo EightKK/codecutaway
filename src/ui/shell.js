@@ -1,4 +1,6 @@
 // 画面の枠・タブ・最近見た要素・お気に入り。
+import { depTab } from './dep-graph.js';
+import { netTab } from './network.js';
 import { aiDialog } from './ai.js';
 import { setPicked } from './analyze.js';
 import { checkTab, checks } from './checks.js';
@@ -23,13 +25,22 @@ import { testTab } from './tests.js';
 import { txTab } from './transaction.js';
 import { updTab } from './updates-tab.js';
 
+/** URL の「#」に続く要素の ID。形式が正しくない場合は、要素を指定していないものとして扱う。 */
+function hashId() {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return '';
+  }
+}
+
 // ---------- 全体 ----------
 export function show(r) {
   setG(index(r));
   document.title = `${r.name} - CodeCutaway`;
   S.root = S.sel = S.cur = S.mapCur = S.pin = S.sq = null;
   S.last = {};
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = hashId();
   if (G.N.has(id)) {
     S.root = S.sel = S.cur = S.mapCur = id;
     reveal(id);
@@ -49,7 +60,7 @@ export function show(r) {
 }
 
 addEventListener('hashchange', () => {
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = hashId();
   if (G && G.N.has(id) && id !== S.sel) {
     S.root = S.sel = S.cur = S.mapCur = id;
     viewed(id);
@@ -85,6 +96,8 @@ const NAV = () => [
       ['map', '構造図'],
       ['seq', 'シーケンス図'],
       ['imp', '影響調査'],
+      ['dep', '依存関係図'],
+      ['net', 'ネットワーク図'],
     ],
   ],
   [
@@ -127,7 +140,7 @@ export const screenName = (k) => {
   return '';
 };
 /** 対象の要素を使用するタブ。 */
-const USES = new Set(['map', 'seq', 'crud', 'upd', 'qry', 'tx', 'st', 'imp', 'met']);
+const USES = new Set(['map', 'seq', 'crud', 'upd', 'qry', 'tx', 'st', 'imp', 'met', 'dep', 'net']);
 /** 検索の入力欄に、候補の一覧を付ける。 */
 export function finder(inp, hits, pick, lim, ok) {
   let hi = 0;
@@ -513,6 +526,10 @@ export function shell() {
     txTab(bodyEl, n);
   } else if (S.tab === 'imp') {
     impTab(bodyEl);
+  } else if (S.tab === 'dep') {
+    depTab(bodyEl);
+  } else if (S.tab === 'net') {
+    netTab(bodyEl);
   } else if (S.tab === 'st') {
     stateTab(bodyEl, n, focus);
   } else if (S.tab === 'met') {

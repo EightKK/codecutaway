@@ -2960,3 +2960,91 @@ dialog.lic pre {
   font-size: 12px;
   white-space: pre-wrap;
 }
+
+/* 依存関係図・ネットワーク図 */
+.dg .nd.dir {
+  box-shadow: 3px 3px 0 -1px var(--line);
+}
+.dg .ed.cy {
+  stroke: var(--bad);
+  opacity: 0.8;
+}
+.dg .ed {
+  marker-end: url(#dg-n);
+}
+.dg .ed.cy {
+  marker-end: url(#dg-c);
+}
+.dg .ed.h,
+.dg .many .ed.h {
+  marker-end: url(#dg-h);
+  opacity: 1;
+}
+.dg .many .ed.cy {
+  opacity: 0.35;
+}
+.dg .hl .ed.cy:not(.h) {
+  opacity: 0.12;
+}
+.dga.n {
+  fill: var(--tx3);
+}
+.dga.c {
+  fill: var(--bad);
+}
+.dga.h {
+  fill: var(--ac);
+}
+.dgh {
+  position: absolute;
+  color: var(--tx2);
+  font-size: 12px;
+  font-weight: 700;
+}
+.nw {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.nw canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.zm {
+  display: inline-flex;
+  gap: 4px;
+}
+.dep {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+}
+.dep section {
+  margin-top: 14px;
+}
+.dep h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+.dep .cyc {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.dep .cyc .ch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.lg .cyl {
+  background: var(--bad);
+  height: 3px;
+  vertical-align: 3px;
+  border: 0;
+}

@@ -1,7 +1,7 @@
 // 最初の画面。フォルダの選択を受け付ける。
 import { licenseNote } from './license.js';
 import { META, want } from '../common/filter.js';
-import { analyze, other, picked, setPicked, walkEntry, walkHandle } from './analyze.js';
+import { addPicked, analyze, other, picked, setPicked, walkEntry, walkHandle } from './analyze.js';
 import { add, app, h, num } from './dom.js';
 import { allowed, dropRecent, keepLast, lastDir, recents } from './recent.js';
 
@@ -113,7 +113,7 @@ function startDrop(sx) {
         } else {
           await walkEntry(d, '', files);
         }
-        sx.addPicked(d.name, files, hd);
+        await addPicked(d.name, files, hd);
       }
       paint();
     } catch {
@@ -136,10 +136,6 @@ function startPick(sx) {
   Object.assign(sx, { pick, recentEl });
   const reading = (n) => drop.replaceChildren(h('p', null, `「${n}」のファイルを確認中です。`));
   sx.reading = reading;
-  const addPicked = (name, files, hd) => {
-    setPicked(picked.filter((x) => x.name !== name).concat({ name, files, hd }));
-  };
-  sx.addPicked = addPicked;
   async function pick() {
     if (window.showDirectoryPicker) {
       let d;
@@ -159,10 +155,21 @@ function startPick(sx) {
       }
       keepLast((sx.last = d));
       reading(d.name);
-      const files = [];
-      await walkHandle(d, '', files);
-      addPicked(d.name, files, d);
-      paint();
+      try {
+        const files = [];
+        await walkHandle(d, '', files);
+        await addPicked(d.name, files, d);
+        paint();
+      } catch {
+        paint();
+        add(drop, [
+          h(
+            'p',
+            { cls: 'err', role: 'alert' },
+            `「${d.name}」を読み取れません。フォルダの場所とアクセス権を確認してから、選択し直してください。`,
+          ),
+        ]);
+      }
     } else {
       fallback();
     }
@@ -227,7 +234,7 @@ function startPick(sx) {
         reading(d.name);
         const files = [];
         await walkHandle(d, '', files);
-        addPicked(d.name, files, d);
+        await addPicked(d.name, files, d);
       }
       sx.last = x.hs[0];
       keepLast(sx.last);
@@ -242,7 +249,7 @@ function startPick(sx) {
   }
   function fallback() {
     const i = h('input', { type: 'file', webkitdirectory: true, multiple: true, id: 'dir', style: 'display:none' });
-    i.onchange = () => {
+    i.onchange = async () => {
       const fs = [...i.files];
       const name = fs[0]?.webkitRelativePath.split('/')[0] || '';
       const files = [];
@@ -265,7 +272,7 @@ function startPick(sx) {
           other(files, path);
         }
       }
-      addPicked(name, files);
+      await addPicked(name, files);
       paint();
     };
     document.body.append(i);
@@ -339,7 +346,12 @@ function startView(sx) {
             ],
             [
               'データベース',
-              [['', 'PostgreSQL、Oracle、Db2、MySQL の DDL と SQL、Prisma のスキーマ、Alembic のマイグレーション']],
+              [
+                [
+                  '',
+                  'PostgreSQL、Oracle、Db2、MySQL の DDL と SQL、SQL Server のテーブルの定義、Prisma のスキーマ、Alembic のマイグレーション',
+                ],
+              ],
             ],
             [
               'テスト',

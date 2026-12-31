@@ -23,8 +23,9 @@ import { pyClasses, pyNodes, pyTables, runPython } from '../python/link.js';
 import { sqlRefs } from '../sql/assigns.js';
 import { analyzeDdl } from '../sql/ddl.js';
 import { setSqlParser } from '../sql/parse.js';
+import { collectDeps } from './deps.js';
 
-/** opt.conf：「解析の設定」の内容、opt.seen：対応していない言語のファイルの件数 */
+/** opt.conf：「解析の設定」の内容、opt.seen：対応していない言語のファイルの件数、opt.unread：読み取れないファイルとフォルダ */
 export async function run(files, lib, progress = () => {}, opt = {}) {
   const cx = { files, lib, progress, opt };
   loadInputs(cx);
@@ -48,6 +49,7 @@ export async function run(files, lib, progress = () => {}, opt = {}) {
   linkMessages(cx);
   await prepareFront(cx);
   await linkFront(cx);
+  collectDeps(cx);
   pruneNodes(cx);
   collectSources(cx);
   await finishValues(cx);
@@ -85,6 +87,9 @@ function loadInputs(cx) {
     return nIdx.get(n.id);
   };
   const issue = (k, m, o = {}) => issues.push({ k, m, ...o });
+  for (const p of (opt.unread || []).slice().sort()) {
+    issue('read', `${p.endsWith('/') ? 'フォルダ' : 'ファイル'}を読み取れません: ${p.replace(/\/$/, '')}`);
+  }
   const tick = async (s, p) => {
     progress(s, p);
     await new Promise((r) => setTimeout(r, 0));
@@ -404,6 +409,7 @@ function finishRun(cx) {
     ms: Date.now() - t0,
     nodes: keep,
     edges: es,
+    deps: cx.deps,
     ...(cx.tests ? { tests: cx.tests } : {}),
     issues,
     files: outFiles,

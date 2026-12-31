@@ -3,6 +3,7 @@ import { crud } from './detail.js';
 import { num } from './dom.js';
 import { both, jp, title } from './kinds.js';
 import { closure, withG } from './model.js';
+import { annotation } from './strip.js';
 import { ctxText, exOf, opIn, opNm, updatesOf, uses, wtText } from './updates.js';
 
 export const ST = { add: '追加', del: '削除', chg: '変更', aff: '影響あり' };
@@ -136,7 +137,8 @@ async function compareMethods(cx) {
     if (strip(o.sig || '') !== strip(n.sig || '')) {
       d.push(['宣言', o.sig, n.sig]);
     }
-    const an = (x) => (x.a || []).join('\n');
+    // どちらかが SQL を除いて保存した解析結果の場合は、SQL を除いて比較する
+    const an = (x) => (A.r.nosrc || B.r.nosrc ? (x.a || []).map(annotation) : x.a || []).join('\n');
     if (an(o) !== an(n)) {
       d.push(['アノテーション', an(o), an(n)]);
     }

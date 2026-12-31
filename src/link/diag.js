@@ -368,6 +368,15 @@ function findCauses(cx) {
       ? 'gradle classes（ラッパーがある場合は ./gradlew classes）'
       : 'mvn compile（ラッパーがある場合は ./mvnw compile）';
   const ls = (l) => l.slice(0, 200).map((i) => ({ m: i.m, id: i.id, f: i.f, l: i.l }));
+  if (I('read').length) {
+    A(
+      2,
+      '読み取れないファイルまたはフォルダがあります',
+      `${I('read').length} 件のファイルまたはフォルダは、解析結果に含まれません。`,
+      'ファイルを使用しているアプリケーションの終了と、アクセス権を確認してから、フォルダを解析し直してください。',
+      { rows: ls(I('read')) },
+    );
+  }
   if (st.java && !st.classes) {
     A(
       2,
@@ -550,6 +559,15 @@ function findCauses(cx) {
       `${I('parse').length} 件のファイルまたは処理を、解析できませんでした。`,
       '構文エラーがないかを確認してください。',
       { rows: ls(I('parse')) },
+    );
+  }
+  if (I('limit').length) {
+    A(
+      1,
+      '一部だけを解析した処理があります',
+      `${I('limit').length} 件の API・定期処理は、呼び出しの経路が多いため、解析を途中で終了しました。`,
+      '変更検知によるテーブルの更新が不足している可能性があります。ソースを確認してください。',
+      { rows: ls(I('limit')) },
     );
   }
   return {

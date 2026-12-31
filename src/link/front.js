@@ -159,6 +159,7 @@ async function analyzeScreens(fx) {
           onProgress: (s, p) => progress('画面の呼び出しを解析中', p),
         }),
       );
+  cx.front = { files: frontFiles.map((f) => f.path), imports: F.imports };
   const F1 = { http: F.http.slice(), navs: F.navs };
   if (W) {
     F.nodes.push(...W.nodes);

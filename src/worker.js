@@ -4,7 +4,7 @@ import { decode, isArc, unzip } from './common/zip.js';
 import { run } from './link/index.js';
 
 self.onmessage = async (ev) => {
-  const { files, tsWasm, javaWasm, pyWasm, pgWasm, tsLib, conf, seen } = ev.data;
+  const { files, tsWasm, javaWasm, pyWasm, pgWasm, tsLib, conf, seen, unread } = ev.data;
   try {
     const say = (s, p) => self.postMessage({ t: 'p', s, p });
     say('解析の準備中');
@@ -53,7 +53,7 @@ self.onmessage = async (ev) => {
                 .replace(/^\ufeff/, ''),
             },
       );
-    const r = await run(fs, { sqlParse: pg.parseSync, javaParser, pyParser, tsLib }, say, { conf, seen });
+    const r = await run(fs, { sqlParse: pg.parseSync, javaParser, pyParser, tsLib }, say, { conf, seen, unread });
     r.issues.push(...bad);
     self.postMessage({ t: 'ok', r });
   } catch (e) {

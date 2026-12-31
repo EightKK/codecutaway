@@ -1,5 +1,6 @@
 // Vue と TypeScript の解析。型検査の仕組みで呼び出し先をたどり、URL は定数を展開して求める。
 import ts from 'typescript';
+import { aliases } from './alias.js';
 import { SHIM, VUEX, VUE_SHIM, dir, norm, pascal } from './common.js';
 import { linkOptions, registerEvents } from './events.js';
 import { finishFront, linkCallbacks, linkNavigation } from './finish.js';
@@ -85,10 +86,7 @@ function findProjects(cx) {
       roots.push({
         base: r,
         app: norm(r + '/src'),
-        map: [
-          ['@/', norm(r + '/src')],
-          ['~/', norm(r + '/src')],
-        ],
+        map: [...aliases(f, r), ['@/', norm(r + '/src')], ['~/', norm(r + '/src')]],
       });
     }
   }
@@ -123,7 +121,7 @@ function findProjects(cx) {
       return probe(norm(dir(from) + '/' + spec));
     }
     for (const [a, to] of rootOf(from).map) {
-      if (spec.startsWith(a)) {
+      if (`${spec}/` === a || spec.startsWith(a)) {
         const r = probe(norm(to + '/' + spec.slice(a.length)));
         if (r) {
           return r;

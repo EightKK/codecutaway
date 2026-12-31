@@ -64,7 +64,7 @@ export async function unzip(buf, path, depth = 0) {
       continue;
     }
     if (
-      !want.file(rel) ||
+      !want.file(rel, true) ||
       !rel
         .split('/')
         .slice(0, -1)
