@@ -90,6 +90,7 @@ async function connectFront(cx) {
   linkPages(fx);
   linkRequests(fx);
   linkNavigation(fx);
+  Object.assign(cx, { F2: fx.F, urlEps: fx.urlEps });
 }
 
 /** 画面のソースを解析し、結果を1つにまとめる。 */

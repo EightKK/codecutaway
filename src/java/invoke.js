@@ -274,7 +274,15 @@ function invokeProject(iv) {
       }
     }
     {
-      const q = { ids: iv.ts.map((t) => t.id), a: a.map((x) => x?.e), r: recv?.e, l: mx.line, c: nowCs() };
+      const q = {
+        ids: iv.ts.map((t) => t.id),
+        a: a.map((x) => x?.e),
+        r: recv?.e,
+        l: mx.line,
+        c: nowCs(),
+        sq: mx.cx.sq++,
+      };
+      iv.site = q;
       info.sites.push(q);
       if (iv.ts.length === 1 && iv.ts[0].code) {
         gAdd({ q });
@@ -353,6 +361,8 @@ function invokeProject(iv) {
     x.e =
       iv.cpE ||
       (st1?.flu ? recv.e : { k: 'm', id: iv.ts.map((t) => t.id).slice(0, 6), r: recv?.e, a: a.map((z) => z?.e) });
+    // 呼び出しと、戻り値の式の対応（画面の部品を組み立てる処理で使用する）
+    iv.site.e = x.e;
     pushT(d.r, x);
     return true;
   }

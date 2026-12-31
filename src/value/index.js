@@ -6,6 +6,7 @@ import { moveMethods } from './moves.js';
 import { rangeMethods } from './range.js';
 import { reachMethods } from './reach.js';
 import { recordMethods } from './records.js';
+import { responseMethods } from './response.js';
 import { textMethods } from './text.js';
 
 export class Values {
@@ -296,5 +297,6 @@ Object.assign(
   reachMethods,
   rangeMethods,
   moveMethods,
+  responseMethods,
   textMethods,
 );

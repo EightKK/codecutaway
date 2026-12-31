@@ -82,6 +82,7 @@ const worker = await esbuild.build({
 const app = await esbuild.build({
   ...common,
   entryPoints: ['src/app.js'],
+  loader: { '.css': 'text' },
   define: { __VERSION__: JSON.stringify(version) },
 });
 const css = await esbuild.transform(fs.readFileSync('src/ui/app.css', 'utf8'), { loader: 'css', minify: true });

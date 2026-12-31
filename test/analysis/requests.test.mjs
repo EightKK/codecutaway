@@ -186,3 +186,30 @@ public class Client {
     ]);
   });
 });
+
+describe('リクエストの本文', () => {
+  it('JSON.stringify に渡した値を、項目ごとに分ける', async () => {
+    const r = await analyzeWith(
+      files({
+        'package.json': '{"dependencies":{"vue":"3"}}',
+        'src/P.vue': `<script setup>
+import { reactive } from 'vue'
+const form = reactive({ itemName: '' })
+const save = () => fetch('/api/orders', { method: 'POST', body: JSON.stringify({ ...form, kind: 'A' }) })
+</script>
+<template><label>品目名 <input v-model="form.itemName"></label><button @click="save">登録</button></template>
+`,
+        'main.py': API.replace('app.get', 'app.post'),
+      }),
+      {},
+    );
+    const [request] = r.edges.filter((e) => e.k === 'http');
+    assert.deepEqual(
+      request.rq.map(([s, p, src]) => [s, p, src.map((x) => `${x.k} ${x.t}`)]),
+      [
+        ['body', 'itemName', ['input 品目名']],
+        ['body', 'kind', ['const 「A」']],
+      ],
+    );
+  });
+});

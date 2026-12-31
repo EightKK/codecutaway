@@ -8,7 +8,7 @@ export function externalJdbc(ex) {
   const { r, a, recv, d, res, info, mx, nowCs, opt, C_ } = ex;
 
   if (EXT.test(r.o) || opt.extra?.test(r.o)) {
-    const x = { o: r.o, n: r.n, d: r.d, a, recv, l: mx.line, c: nowCs(), e: null };
+    const x = { o: r.o, n: r.n, d: r.d, a, recv, l: mx.line, c: nowCs(), e: null, sq: mx.cx.sq++ };
     info.ext.push(x);
     return { ...res, xt: x };
   }

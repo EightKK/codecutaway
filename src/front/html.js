@@ -1,5 +1,22 @@
 // HTML・JSP・Thymeleaf と、モジュールを使わない JavaScript（jQuery・Ajax など）の解析。
 
+const ENTITY = {
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  laquo: '«',
+  raquo: '»',
+  middot: '·',
+  times: '×',
+  yen: '¥',
+  hellip: '…',
+  larr: '←',
+  rarr: '→',
+  bull: '•',
+  quot: '"',
+  ndash: '–',
+  mdash: '—',
+};
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|frame)$/i;
 export const EV = {
   click: 'クリック',
@@ -51,6 +68,9 @@ export function scanHtml(src, ctx = {}) {
   const vars = new Map();
   const inc = [];
   const scr = [];
+  const tags = tagFiles(src);
+  // スクリプトレットの条件と繰り返しの、開始と終了
+  const blk = [];
   const keepNl = (z) => z.replace(/[^\n]/g, '');
   let s = src;
   // スクリプトレットで変数に入れたコンテキストパス
@@ -60,9 +80,10 @@ export function scanHtml(src, ctx = {}) {
   }
   s = s
     .replace(/<%--[\s\S]*?--%>|<!--(?!\[if)[\s\S]*?-->/g, keepNl)
-    .replace(/<%@\s*include\s+file\s*=\s*(["'])(.*?)\1[^%]*%>/g, (z, q, f, i) => {
-      inc.push({ p: f, l: lineAt(src, i) });
-      return keepNl(z);
+    .replace(/<%@\s*include\s+file\s*=\s*(["'])(.*?)\1[^%]*%>/g, (z, q, f, i, all) => {
+      inc.push({ p: f, l: lineAt(all, i) });
+      // 読み込む位置を残すための目印
+      return `\u0002${inc.length - 1}\u0003${keepNl(z)}`;
     })
     .replace(/<%@[\s\S]*?%>/g, keepNl)
     .replace(
@@ -74,9 +95,15 @@ export function scanHtml(src, ctx = {}) {
             : ''
           : `{${e.replace(/["'<>{}\n]/g, '')}}`) + keepNl(z),
     )
-    .replace(/<%([\s\S]*?)%>/g, (z, c, i) => {
-      scr.push({ c, l: lineAt(src, i) });
-      return keepNl(z);
+    .replace(/<%([\s\S]*?)%>/g, (z, c, i, all) => {
+      const l = lineAt(all, i);
+      scr.push({ c, l });
+      const b = c[0] === '!' ? [] : blocks(c);
+      if (!b.length) {
+        return keepNl(z);
+      }
+      blk.push({ b, l });
+      return `\u0004${blk.length - 1}\u0005${keepNl(z)}`;
     });
   // 属性値の中のタグ（値の出力）は、値の決まらない文字列にする
   s = s.replace(
@@ -192,11 +219,34 @@ export function scanHtml(src, ctx = {}) {
   let m;
   let p = 0;
   const scripts = [];
-  const txt = (t) => {
+  const styles = [];
+  const marks = [];
+  const unmark = (z) => z.replace(/\u0002\d+\u0003|\u0004\d+\u0005/g, '');
+  const txt = (t0) => {
+    const l = t0.split(/([\u0002\u0004])(\d+)[\u0003\u0005]/);
+    for (let i = 0; i < l.length; i += 3) {
+      word(l[i]);
+      if (l[i + 1] === '\u0004') {
+        const { b, l: at } = blk[+l[i + 2]];
+        marks.push(...b.map((x) => ({ ...x, l: at, up: st[st.length - 1] || null, at: els.length })));
+      } else if (l[i + 1]) {
+        const t = l[i + 2];
+        const { p: file, l: at } = inc[+t];
+        const up = st[st.length - 1] || null;
+        els.push({ n: 'jsp:directive.include', a: { file }, l: at, e: at, up, i: els.length, end: els.length + 1 });
+      }
+    }
+  };
+  const word = (t) => {
     t = t
       .replace(/&nbsp;|&#160;/g, ' ')
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
+      .replace(
+        /&(copy|reg|trade|laquo|raquo|middot|times|yen|hellip|larr|rarr|bull|quot|ndash|mdash);/g,
+        (z, n) => ENTITY[n],
+      )
+      .replace(/&#(\d{2,5});/g, (z, n) => String.fromCharCode(+n))
       .replace(/&amp;/g, '&')
       .replace(/\s+/g, ' ')
       .trim();
@@ -224,14 +274,20 @@ export function scanHtml(src, ctx = {}) {
       continue;
     }
     const a = {};
-    for (const q of m[3].matchAll(/([^\s=>"'/<]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    for (const q of m[3]
+      .replace(/\u0004\d+\u0005/g, ' ')
+      .matchAll(/([^\s=>"'/<]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
       if (!(q[1] in a)) {
-        a[q[1]] = (q[2] ?? q[3] ?? q[4] ?? '')
+        a[q[1]] = unmark(q[2] ?? q[3] ?? q[4] ?? '')
           .replace(/&quot;/g, '"')
           .replace(/&amp;/g, '&')
           .replace(/&#39;/g, "'");
       }
     }
+    autoClose(st, n.toLowerCase(), (y) => {
+      y.e = line(m.index);
+      y.end = els.length;
+    });
     const x = { n, a, l: line(m.index), up: st[st.length - 1] || null, i: els.length };
     x.e = x.l;
     x.end = els.length + 1;
@@ -240,12 +296,13 @@ export function scanHtml(src, ctx = {}) {
       const e = s.toLowerCase().indexOf('</script', p);
       const c = s.slice(p, e < 0 ? s.length : e);
       if (!a.src && (!a.type || /javascript|module|babel/i.test(a.type))) {
-        scripts.push({ c, l: line(p) });
+        scripts.push({ c: unmark(c), l: line(p) });
       }
       p = e < 0 ? s.length : e;
       re.lastIndex = p;
     } else if (/^style$/i.test(n) && !m[4]) {
       const e = s.toLowerCase().indexOf('</style', p);
+      styles.push(unmark(s.slice(p, e < 0 ? s.length : e)));
       p = e < 0 ? s.length : e;
       re.lastIndex = p;
     } else if (!m[4] && !VOID.test(n)) {
@@ -255,7 +312,92 @@ export function scanHtml(src, ctx = {}) {
   if (p < s.length) {
     txt(s.slice(p));
   }
-  return { els, scripts, inc, scr, alts, lines: src.split('\n').length };
+  return { els, scripts, styles, inc, scr, marks, tags, alts, lines: src.split('\n').length };
+}
+
+/** タグファイルの場所と、タグファイルの属性の一覧。 */
+function tagFiles(src) {
+  const dirs = new Map();
+  const attrs = [];
+  const at = (z, n) => new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)`).exec(z)?.[1];
+  for (const [z, k] of src.matchAll(/<%@\s*(taglib|attribute)\b[^%]*%>|<jsp:directive\.(?:attribute)\b[^>]*>/g)) {
+    if (k === 'taglib') {
+      const d = at(z, 'tagdir');
+      if (d) {
+        dirs.set(at(z, 'prefix'), d);
+      }
+    } else if (at(z, 'name')) {
+      attrs.push(at(z, 'name'));
+    }
+  }
+  for (const [, p, d] of src.matchAll(/xmlns:(\w+)\s*=\s*["']urn:jsptagdir:([^"']+)/g)) {
+    dirs.set(p, d);
+  }
+  return { dirs, attrs };
+}
+
+/** スクリプトレットの中で、開始と終了の対応が完結していない条件と繰り返し。x は終了、t は開始する処理の文。 */
+function blocks(c) {
+  const s = c.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (z) =>
+    '_'.repeat(z.length),
+  );
+  const out = [];
+  const open = [];
+  let from = 0;
+  let deep = 0;
+  for (let i = 0; i < s.length; i++) {
+    const z = s[i];
+    if (z === '(') {
+      deep++;
+    } else if (z === ')') {
+      deep--;
+    } else if (deep > 0) {
+      continue;
+    } else if (z === ';') {
+      from = i + 1;
+    } else if (z === '{') {
+      open.push({ t: c.slice(from, i).replace(/\s+/g, ' ').trim() });
+      from = i + 1;
+    } else if (z === '}') {
+      if (open.length) {
+        open.pop();
+      } else {
+        out.push({ x: 1 });
+      }
+      from = i + 1;
+    }
+  }
+  return [...out, ...open];
+}
+
+/** 終了タグを省略できる要素と、対象の範囲。 */
+const AUTO = [
+  [/^li$/, /^li$/, /^(ul|ol|menu)$/],
+  [/^tr$/, /^(tr|td|th)$/, /^(table|thead|tbody|tfoot)$/],
+  [/^(td|th)$/, /^(td|th)$/, /^(tr|table)$/],
+  [/^(thead|tbody|tfoot)$/, /^(thead|tbody|tfoot|tr|td|th)$/, /^table$/],
+  [/^option$/, /^option$/, /^(select|optgroup)$/],
+  [/^(dt|dd)$/, /^(dt|dd)$/, /^dl$/],
+];
+/** 終了タグを省略した要素を、次の要素の前で終了する。 */
+function autoClose(st, n, close) {
+  const r = AUTO.find(([re]) => re.test(n));
+  if (!r) {
+    return;
+  }
+  let to = -1;
+  for (let i = st.length - 1; i >= 0; i--) {
+    const t = st[i].n.toLowerCase();
+    if (r[1].test(t)) {
+      to = i;
+    } else if (r[2].test(t) || !/^(a|b|i|u|em|strong|font|span|small|label|p)$/.test(t)) {
+      break;
+    }
+  }
+  if (to >= 0) {
+    st.slice(to).forEach(close);
+    st.length = to;
+  }
 }
 
 const lineAt = (s, i) => {

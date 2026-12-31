@@ -19,6 +19,7 @@ import { linkFront, prepareFront } from './front.js';
 import { addClasses, addTables, addVirtualMethods, collectQueries, loadJava } from './java.js';
 import { collectSites, finishColumns, linkMethods } from './methods.js';
 import { packValues } from './pack.js';
+import { finishScreens } from './screens.js';
 import { pyClasses, pyNodes, pyTables, runPython } from '../python/link.js';
 import { sqlRefs } from '../sql/assigns.js';
 import { analyzeDdl } from '../sql/ddl.js';
@@ -47,6 +48,9 @@ export async function run(files, lib, progress = () => {}, opt = {}) {
   addDeclaredApis(cx);
   addPythonEntries(cx);
   addSpringEntries(cx);
+  if (cx.GW) {
+    cx.GW.screens = cx.guard('GWT の画面の再現', null, () => cx.GW.draw(cx.SE.asyncM));
+  }
   linkAspects(cx);
   linkMessages(cx);
   await prepareFront(cx);
@@ -219,6 +223,7 @@ async function prepareLinks(cx) {
           msg,
           addVirtual,
           blank: L.blank,
+          srcClass: cx.srcClass,
         }),
       )
     : null;
@@ -415,7 +420,7 @@ function finishRun(cx) {
   } = cx;
 
   const res = {
-    v: 6,
+    v: 7,
     cls,
     val,
     at: new Date().toISOString(),
@@ -437,6 +442,10 @@ function finishRun(cx) {
       sql: by(/\.(sql|ddl|db2|pks|pkb|prc|trg)$/i).length,
     },
   };
+  const screens = cx.guard('画面の再現', null, () => finishScreens(cx));
+  if (screens && Object.keys(screens.list).length) {
+    res.screens = screens;
+  }
   // 診断。解析の結果には影響しない。
   try {
     const called = new Set(es.filter((e) => e.k === 'http').map((e) => e.t));

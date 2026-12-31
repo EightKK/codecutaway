@@ -324,7 +324,7 @@ function stepMember(mx, op, at) {
     if (op === 181 && ow?.e) {
       const ef = entFld.get(f.o + '.' + f.n);
       if (m.n === '<init>' && ow.self) {
-        (info.flds[f.n] ||= []).push({ e: x.e, c: nowCs(), ...(ef ? { t: ef.t, q: ef.c } : {}) });
+        (info.flds[f.n] ||= []).push({ e: x.e, c: nowCs(), sq: mx.cx.sq++, ...(ef ? { t: ef.t, q: ef.c } : {}) });
       } else if (!recCol.has(m.id)) {
         info.muts.push(
           ef
@@ -390,6 +390,7 @@ function stepMember(mx, op, at) {
           le = {
             k: 'lam',
             id: null,
+            it: d.r,
             cap: a.map((x) => x?.e),
             o: rf.o,
             n: rf.n,

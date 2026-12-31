@@ -45,7 +45,7 @@ function collectEntities(cx) {
     if (/\.xml$/.test(f.path)) {
       const head = f.text.slice(0, 4000);
       if (
-        /<(mapper|sqlMap|sqlMapConfig|hibernate-mapping|entity-mappings|beans|web-app|struts-config|struts|module|ui:UiBinder|DataSource|tiles-definitions|form-validation|persistence|configuration)\b/.test(
+        /<(mapper|sqlMap|sqlMapConfig|hibernate-mapping|entity-mappings|beans|web-app|struts-config|struts|module|ui:UiBinder|DataSource|tiles-definitions|decorators|sitemesh|form-validation|persistence|configuration)\b/.test(
           head,
         ) ||
         /\.(hbm|gwt|ui|ds)\.xml$/.test(f.path)

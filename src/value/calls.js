@@ -1,4 +1,5 @@
 // メソッドの呼び出しの結果の取得。
+import { GWT_LIB } from '../common/gwt-lib.js';
 import { NEXT } from '../common/next.js';
 import { EMP, LOOP, NIL, PL, S, SAME, UN, UNBOX, addends, alts, cv, jq, mayb, tally } from './common.js';
 
@@ -318,6 +319,11 @@ export const callMethods = {
 
   /** GWT・SmartGWT の画面部品の値。 */
   widget(o, n, r, a) {
+    /** 画面イメージの入力欄と対応付けるための、部品を設定するフィールド。 */
+    const key = (e, d = 0) => {
+      const y = cv(e);
+      return !y || d > 4 ? '' : y.k === 'f' ? `${y.o}.${y.n}` : y.k === 'x' && y.r ? key(y.r, d + 1) : '';
+    };
     const nm = (e, d = 0) => {
       const y = cv(e);
       if (!y || d > 4) {
@@ -348,13 +354,14 @@ export const callMethods = {
       const k = a[0] && cv(a[0]);
       return {
         k: 'wid',
+        wk: k?.k === 'c' && typeof k.v === 'string' ? `#${k.v}` : key(r),
         n: (k?.k === 'c' && typeof k.v === 'string' ? this.v.ui?.['#' + k.v] || k.v : nm(r)) || '入力項目',
       };
     }
     if (/^getAttribute(AsString|AsInt|AsDate|AsDouble|AsBoolean|AsLong|AsObject)?$/.test(n) && a[0]) {
       const k = cv(a[0]);
       if (k.k === 'c') {
-        return { k: 'wid', n: this.v.ui?.['#' + k.v] || String(k.v), rec: 1 };
+        return { k: 'wid', n: this.v.ui?.['#' + k.v] || String(k.v), rec: 1, wk: `#${k.v}` };
       }
     }
     return null;
@@ -482,7 +489,7 @@ function extWeb(ec) {
   if (/\/HttpSession$/.test(ec.o) && /^get(Attribute|Value)$/.test(ec.n) && a[0]) {
     return { k: 'ses', n: self.tx(a[0]).replace(/[「」]/g, '') };
   }
-  if (/^com\/(google\/gwt|smartgwt)\//.test(ec.o)) {
+  if (GWT_LIB.test(ec.o)) {
     const w = self.widget(ec.o, ec.n, r, a);
     if (w) {
       return w;

@@ -252,6 +252,7 @@ export function genVue(text, path) {
   const expr = (e, open = '(', close = ');\n') => {
     put(open);
     const gs = len;
+    e.gs = gs;
     put(e.content);
     segs.push({ gs, ge: len, src: e.loc.start.offset });
     put(close);
@@ -287,6 +288,14 @@ export function genVue(text, path) {
   }
   g.code = code + '\n' + out.join('');
   g.segs = segs;
+  g.root = root;
+  g.styles = ast.children
+    .filter((c) => c.type === 1 && c.tag === 'style' && c.children.length)
+    .map((c) => ({
+      text: c.children.map((x) => x.content ?? '').join(''),
+      scoped: c.props.some((x) => x.name === 'scoped'),
+      lang: c.props.find((x) => x.name === 'lang')?.value?.content || 'css',
+    }));
   return g;
   function byForm(id) {
     let b = null;
@@ -480,11 +489,14 @@ export function genVue(text, path) {
       }
       el = lbl.length ? lbl : ph ? [{ text: ph }] : dp ? [{ gs: dp }] : [];
     }
-    (n.children || []).forEach((c) => walk(c, lbl.length ? lbl : anc));
+    // <label>項目名 <input></label> のように囲んだ入力欄は、囲んだ文言を項目名とする
+    const wrap = n.tag === 'label' ? textParts(n, [], 4).map((x) => (x.text ? x : { gs: x.exp.gs })) : [];
+    (n.children || []).forEach((c) => walk(c, lbl.length ? lbl : wrap.length ? wrap : anc));
     for (const p of evs) {
       const c = p.exp.content.trim();
       const mods = (p.modifiers || []).map((x) => (typeof x === 'string' ? x : x.content));
       const i = g.events.length;
+      (n.events ||= []).push(i);
       const parts = textParts(n)
         .map((x) => (x.text ? x : { gs: x.exp.gs }))
         .filter((x) => x.text || x.gs);

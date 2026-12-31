@@ -1,6 +1,7 @@
 // HTML の画面の、イベント・リクエスト・画面の移動の対応付け。
 import ts from 'typescript';
 import { EV, base } from './html.js';
+import { webScreens } from './web-screen.js';
 
 /** イベントの登録先と、呼び出しの一覧を用意する。 */
 export function defineEvents(cx) {
@@ -76,6 +77,7 @@ export function defineEvents(cx) {
       const f = /^form/.test(sel || '') || t === 'submit' ? formOf(sel || '', m) : null;
       const lb = hits.length ? elLabel(hits[0].p, hits[0].x) : sel && sel !== 'document' && sel !== 'this' ? sel : '';
       const id = evNode(m.p, t, l, lb, hits[0]?.x.n || '');
+      hits.forEach((q) => (q.x.ev ||= []).push(id));
       const owners = new Set([
         ...(hits.length ? hits.map((q) => q.p.id) : []),
         ...(m.page ? [m.page.id] : hits.length ? [] : (m.pages || []).map((q) => q.id)),
@@ -483,6 +485,7 @@ export function linkMarkup(cx) {
       const p = q.f.path;
       const inline = (ev0, code) => {
         const id = evNode(p, ev0, x.l, elLabel(q, x), x.n, x.l);
+        (x.ev ||= []).push(id);
         E(q.id, id, 'has', x.l);
         let sf;
         try {
@@ -581,6 +584,7 @@ export function linkMarkup(cx) {
             u += (u.includes('?') ? '&' : '?') + hid.join('&');
           }
           const id = evNode(p, 'click', y.l, elLabel(q, y), y.n);
+          (y.ev ||= []).push(id);
           E(q.id, id, 'has', y.l);
           http.push({
             h: id,
@@ -627,6 +631,7 @@ export function linkMarkup(cx) {
           u += (u.includes('?') ? '&' : '?') + a.paramId + '={x}';
         }
         const id = evNode(p, 'click', x.l, elLabel(q, x), x.n);
+        (x.ev ||= []).push(id);
         idx.get(id).lnk = 1;
         E(q.id, id, 'has', x.l);
         navs.push({ h: id, l: x.l, u: [u], from: p, a: 1 });
@@ -661,7 +666,6 @@ export function finishWeb(cx) {
       }
     }
   }
-  void eventsOnly;
   for (const x of http) {
     if (x.u.some((u) => u?.includes('{@'))) {
       x.u = x.u.flatMap((u) => {
@@ -671,5 +675,5 @@ export function finishWeb(cx) {
       });
     }
   }
-  return { nodes, edges, http, navs, errors, findPage, root, P, idx };
+  return { nodes, edges, http, navs, errors, findPage, root, P, idx, screens: eventsOnly ? null : webScreens(cx) };
 }

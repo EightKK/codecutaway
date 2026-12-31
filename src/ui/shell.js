@@ -20,6 +20,7 @@ import { G, S, index, setG } from './model.js';
 import { go, reveal, search } from './navigate.js';
 import { queryTab } from './query.js';
 import { saveDialog } from './save.js';
+import { screenTab } from './screen-tab.js';
 import { seqTab } from './sequence.js';
 import { start } from './start.js';
 import { stateTab } from './state.js';
@@ -101,6 +102,7 @@ const NAV = () => [
     '構造',
     [
       ['map', '構造図'],
+      ['scr', '画面イメージ'],
       ['seq', 'シーケンス図'],
       ['imp', '影響調査'],
       ['dep', '依存関係図'],
@@ -149,7 +151,7 @@ export const screenName = (k) => {
   return '';
 };
 /** 対象の要素を使用するタブ。 */
-const USES = new Set(['map', 'seq', 'crud', 'upd', 'qry', 'tx', 'st', 'imp', 'met', 'dep', 'net']);
+const USES = new Set(['map', 'scr', 'seq', 'crud', 'upd', 'qry', 'tx', 'st', 'imp', 'met', 'dep', 'net']);
 /** 検索の入力欄に、候補の一覧を付ける。 */
 export function finder(inp, hits, pick, lim, ok) {
   let hi = 0;
@@ -515,6 +517,8 @@ export function shell() {
   const n = curNode();
   if (S.tab === 'map') {
     mapTab();
+  } else if (S.tab === 'scr') {
+    screenTab(bodyEl, n, focus);
   } else if (S.tab === 'crud') {
     crudTab();
   } else if (S.tab === 'upd') {
