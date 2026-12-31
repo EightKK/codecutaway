@@ -159,6 +159,7 @@ async function analyzeScreens(fx) {
     : guard('画面', { nodes: [], edges: [], http: [], navs: [], errors: [] }, () =>
         analyzeFront({
           files: frontFiles,
+          configs: cx.tsconfigs,
           prisma: by(/\.prisma$/),
           defineTables: (l) => ddl.names.defineAll(l),
           libText: lib.tsLib,

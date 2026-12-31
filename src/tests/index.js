@@ -15,6 +15,7 @@ export function analyzeTests({
   edges,
   nodeOf,
   mainText,
+  aliasPaths,
   javaParser,
   py,
 }) {
@@ -96,6 +97,7 @@ export function analyzeTests({
       nodes,
       hit,
       pages: P,
+      aliasPaths,
       wantTest: (k) => mainText.some((f) => new RegExp(`(^|/)${k}\\.config\\.`).test(f.path)),
     });
     const EV = eventIndex(nodes, (f) => main.get(f)?.text);

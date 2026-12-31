@@ -1,5 +1,5 @@
 // 画面・API・Java・テーブルをつなぎ、1つのグラフにする。
-import { META, want } from '../common/filter.js';
+import { META, TSCONFIG, want } from '../common/filter.js';
 import { trimBlocks } from '../common/flow.js';
 import { messages } from '../front/html.js';
 import { analyzeGwt } from '../java/gwt.js';
@@ -68,7 +68,9 @@ function loadInputs(cx) {
     prefix: opt.conf?.prefix || [],
     hosts: (opt.conf?.hosts || []).map(cleanHost).filter(Boolean),
   };
-  const metas = cx.files.filter((f) => META.test(f.path) && f.text !== undefined);
+  const settings = cx.files.filter((f) => META.test(f.path) && f.text !== undefined);
+  const tsconfigs = settings.filter((f) => TSCONFIG.test(f.path));
+  const metas = settings.filter((f) => !TSCONFIG.test(f.path));
   cx.files = cx.files.filter((f) => !META.test(f.path));
   cx.lits = [];
   cx.apiL = [];
@@ -120,7 +122,7 @@ function loadInputs(cx) {
     }
   };
   const by = (re) => cx.files.filter((f) => re.test(f.path));
-  Object.assign(cx, { cfg, metas, testFiles, t0, nodes, edges, issues, nIdx, node, issue, tick, guard, by });
+  Object.assign(cx, { cfg, metas, tsconfigs, testFiles, t0, nodes, edges, issues, nIdx, node, issue, tick, guard, by });
 }
 
 /** SQL の定義を解析する。 */

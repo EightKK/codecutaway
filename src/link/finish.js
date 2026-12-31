@@ -1,4 +1,5 @@
 // 値の追跡で決まる操作の反映と、テストの対応付け。
+import { tsPaths } from '../front/tsconfig.js';
 import { parseClass } from '../java/classfile.js';
 import { pyName, runPython } from '../python/link.js';
 import { pyTestHooks, pyTests } from '../python/test.js';
@@ -255,6 +256,7 @@ export async function linkTests(cx) {
             return n && kn.has(n.id) ? n : null;
           },
           mainText: cx.files,
+          aliasPaths: tsPaths(cx.tsconfigs),
           javaParser: lib.javaParser,
           py:
             cx.PY && pyT.length

@@ -30,9 +30,11 @@ const SKIP = new Set([
 ]);
 const TEST =
   /(^|\/)(test-classes|e2e|__tests__|androidTest|tests?|cypress)\/|\.(test|spec|cy)\.\w+$|(^|\/)(test_[^/]*|[^/]*_test|conftest|tests)\.py$/;
-/** 使用しているライブラリーを確認するためのファイル。解析の対象には含めない。 */
+/** TypeScript の設定ファイル。画面のパスの別名を確認するために使用する。 */
+export const TSCONFIG = /(^|\/)[tj]sconfig[^/]*\.json$/;
+/** 使用しているライブラリーと、画面のパスの別名を確認するためのファイル。解析の対象には含めない。 */
 export const META =
-  /(^|\/)(pom\.xml|build\.gradle(\.kts)?|package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile)$/;
+  /(^|\/)(pom\.xml|build\.gradle(\.kts)?|package\.json|[tj]sconfig[^/]*\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile)$/;
 
 /** ソースのフォルダ（src/main/java など）。この中の target・build・out は、パッケージや画面の名前とみなす。 */
 const SOURCE_ROOT = /(^|\/)src\/(main|test|[a-zA-Z]*Test)\//;
