@@ -1,4 +1,5 @@
 // 画面の起動。保存した解析結果があれば表示し、なければフォルダの選択画面を表示する。
+import { aiAllText } from './ui/ai-all.js';
 import { aiText } from './ui/ai.js';
 import { analyze, setPicked } from './ui/analyze.js';
 import { confDialog } from './ui/diagnosis.js';
@@ -32,6 +33,7 @@ window.__codecutaway = {
   lockOrder,
   queriesOf,
   aiText,
+  aiAllText,
   focus,
   openTab,
   marks,

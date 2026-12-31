@@ -2,12 +2,14 @@
 import { depTab } from './dep-graph.js';
 import { areaTab } from './area-tab.js';
 import { netTab } from './network.js';
+import { aiAllDialog } from './ai-all.js';
 import { aiDialog } from './ai.js';
 import { setPicked } from './analyze.js';
 import { checkTab, checks } from './checks.js';
 import { crudTab } from './crud.js';
 import { diagNote, diagTab } from './diagnosis.js';
 import { diffTab } from './diff.js';
+import { dupTab } from './dup.js';
 import { app, h, num } from './dom.js';
 import { guideFrom, guideStrip, guideTab } from './guide.js';
 import { addTargets, impTab } from './impact.js';
@@ -120,6 +122,7 @@ const NAV = () => [
     '品質',
     [
       ['met', '指標'],
+      ['dup', '共通化の候補'],
       ['tst', 'テスト'],
       ['check', `要確認（${num(checks().reduce((a, x) => a + x.rows.length, 0))}）`],
     ],
@@ -468,6 +471,7 @@ export function shell() {
         ),
         h('span', { cls: 'sp' }),
         h('div', { cls: 'find' }, inp, hits),
+        h('button', { cls: 'btn', onclick: () => aiAllDialog() }, 'AI向けの出力（全体）'),
         h('button', { cls: 'btn', onclick: saveDialog }, '解析結果を保存'),
         h(
           'button',
@@ -542,6 +546,8 @@ export function shell() {
     stateTab(bodyEl, n, focus);
   } else if (S.tab === 'met') {
     metricTab(bodyEl);
+  } else if (S.tab === 'dup') {
+    dupTab(bodyEl);
   } else if (S.tab === 'diff') {
     diffTab(bodyEl);
   } else if (S.tab === 'check') {
